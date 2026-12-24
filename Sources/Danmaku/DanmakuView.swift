@@ -135,6 +135,10 @@ final class DanmakuView: UIView {
         }
         emojiPack.prepareIfNeeded()
         let link = CADisplayLink(target: DisplayLinkProxy(self), selector: #selector(DisplayLinkProxy.tick))
+        #if targetEnvironment(macCatalyst)
+        // Danmaku does not need 60/120Hz redraws; 30fps halves compositing cost on Mac.
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 30, preferred: 30)
+        #endif
         link.add(to: .main, forMode: .common)
         displayLink = link
         isHidden = false
@@ -324,6 +328,9 @@ final class DanmakuView: UIView {
     }
 
     private func emit(_ comment: Danmaku, at now: Int64) {
+        #if targetEnvironment(macCatalyst)
+        guard active.count < 60 else { return }
+        #endif
         guard !DanmakuPrefs.isBlocked(comment.text, words: settings.blockedWords) else { return }
         let text = styled(comment.text)
         let size = text.size()

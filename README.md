@@ -1,3 +1,45 @@
+# 红三方（Mac / iOS）
+
+> 本仓库是 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios)（有个果 iOS）的个人改版，基于上游 commit `d43e4ed`，按 **GPL-3.0-only** 分发，保留上游 LICENSE、第三方通知与归属链接。非官方客户端，与红果短剧及其运营方无隶属关系。Android 版在 [zgyi9023/hongguo-android](https://github.com/zgyi9023/hongguo-android)（上游 [OOIUa/hongguo-android](https://github.com/OOIUa/hongguo-android)）。
+
+## 下载
+
+- **Mac 版（当前发布）**：[GitHub Releases 最新版](https://github.com/zgyi9023/hongguo-ios/releases/latest)，下载 `hongsanfang-mac-<版本>.zip`，解压把「红三方.app」拖进「应用程序」。macOS 13+，Apple Silicon 验证。
+- **iOS 版：暂未发布。** 代码路径保留（与 Mac 共用源码），发布前应用内更新检查指向本仓库、暂无 iOS 清单时会优雅报错；全能签源 `distribution/source.json` 为占位、暂无条目。
+
+### Mac 安装说明
+
+Mac 包为 ad-hoc 签名（无开发者团队签名），首次打开若被 Gatekeeper 拦截：右键 App →「打开」；仍拦截则终端执行：
+
+```bash
+xattr -dr com.apple.quarantine /Applications/红三方.app
+```
+
+升级直接下载新 zip 覆盖替换旧 App，本地历史/收藏/登录态保留。应用内「我的 → 关于软件 → 检查更新」指向本仓库发布页（Mac 不走 iOS 的全能签 IPA 流程）。
+
+账号加密密钥说明：ad-hoc 签名的 Catalyst App 无钥匙串 entitlement（实测 `SecItemAdd` 返回 -34018），Mac 版把账号加密密钥存 App 容器内文件（目录 0700、文件 0600、排除备份）。这弱于系统钥匙串——能读你用户目录的人理论上能读到密钥；将来有开发者签名可迁回钥匙串，旧数据仍可解密。iOS 路径仍用系统钥匙串，不受影响。
+
+## 改版内容（Mac Catalyst 优先，iOS 代码路径保留）
+
+- 开启 Mac Catalyst（macOS 13+），窗口最小 900×600；应用改名「红三方」，Bundle ID `com.hongguo.hongsanfang`，图标为官方播放环轮廓的红橙粉渐变 + 底部三点；关于页开源/发布/下载指向自有仓库并保留上游归属行。
+- 选集已看标记：存量按进度推算（看到第几集、之前算已看），之后实际起播过的逐集记录，跳集不误标跳过的集；云历史合并播种；删/清历史同步清标记（含收藏副本）；详情页、播放器选集网格已看集变暗 + 右下对勾徽标，投屏选集带「（已看）」后缀。多季各季独立 drama ID、按各季进度与标记显示。
+- 发现页分类分页修复：默认排序改热度（原「最新上架」上游池子仅约 35 部），空页/整页重复且游标前进时有界续扫，不再两页到底；手动选「最新上架」仍可用。
+- Mac 资源优先：试看/下一集预加载默认关（设置里可开）、图片缓存上限下调（内存 16MB/磁盘 100MB）、封面预取 9→4、弹幕限 30fps 且同屏上限 60 条；窗口非激活时停首页试看；播放缓冲维持 3 秒上限。
+- Mac 验证码登录密钥存储修复（0.1.1）：见上「账号加密密钥说明」。
+- 已知限制：界面仍为手机版式放大到 Mac 窗口；键盘快捷键（空格暂停、方向键快进等）与滚轮切集尚未适配。
+
+构建（Xcode，ad-hoc 签名本机运行）：
+
+```bash
+xcodebuild -project Hongguo.xcodeproj -scheme Hongguo -configuration Release \
+  -destination 'platform=macOS,variant=Mac Catalyst,arch=arm64' \
+  ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGN_IDENTITY='-' CODE_SIGNING_ALLOWED=YES build
+```
+
+> ⚠️ 以下为上游原项目 README（有个果 iOS），其中下载链接、全能签源、徽章均指向**上游原版**，与红三方不是同一应用（Bundle ID 不同、不能覆盖安装），仅作功能与上游说明参考。红三方下载只认本仓库 Releases。
+
+---
+
 <div align="center">
 
 <img src="distribution/icon.png" width="112" alt="有个果 logo">

@@ -80,16 +80,27 @@ actor DramaAPI {
             seenByDiscovery[key] = []
         }
         var seen = seenByDiscovery[key] ?? []
-        var cursor = start, dramas = [Drama](), more = false
+        var cursor = start, dramas = [Drama](), more = false, emptyStreak = 0
         let selected = selection(genre: genre, filters: filters)
         // A bounded continuation fills sparse pages without turning a single gesture into an unbounded crawl.
-        for _ in 0..<(filterToday ? 4 : 3) {
+        // Empty batches with an advancing cursor are skipped over, not treated as the end:
+        // upstream returns empty windows inside a shallow pool while has_more stays true.
+        for _ in 0..<(filterToday ? 6 : 6) {
             let body: [String: Any] = ["filter_ids":((homeFilters ?? []) + seen).suffix(180).joined(separator: ","), "req_scene":genre == "short_play" ? "default" : genre,
                 "offset":cursor, "need_selector_panel":false, "limit":18 - dramas.count, "select_items":selected,
                 "session_id":"", "req_type":"only_content", "client_req_type":3]
             let response = try await api(path: "/reading/distribution/category/landpage/v", body: body)
             let data = ProtocolJSON.dictionary(response["data"]), raw = ProtocolJSON.array(data["video_data"])
-            guard !raw.isEmpty else { more = false; break }
+            if raw.isEmpty {
+                emptyStreak += 1
+                let declared = ProtocolJSON.integer(data["next_offset"])
+                let next = declared > cursor ? declared : cursor + max(1, 18 - dramas.count)
+                more = ProtocolJSON.bool(data["has_more"], default: true) && next > cursor && emptyStreak <= 3
+                cursor = next
+                if !more { break }
+                continue
+            }
+            emptyStreak = 0
             var known = Set(seen)
             var todayCount = 0
             for item in raw {
@@ -108,7 +119,9 @@ actor DramaAPI {
             if !more || dramas.count >= 18 { break }
         }
         seenByDiscovery[key] = Array(seen.suffix(180))
-        return DramaPage(dramas: dramas, hasMore: more && !dramas.isEmpty, nextOffset: cursor)
+        // An all-empty/duplicate page with an advanced cursor still reports hasMore so the
+        // loader can continue from the new cursor instead of declaring the end.
+        return DramaPage(dramas: dramas, hasMore: more && (!dramas.isEmpty || cursor > start), nextOffset: cursor)
     }
 
     static func hasTodayTag(_ item: [String: Any]) -> Bool {
@@ -1168,7 +1181,9 @@ actor DramaAPI {
 
     private func selection(genre: String, filters: [String: String]) -> [String: [String]] {
         var selected: [String: [String]] = ["genre":[genre],"category_dim_theme":[],"category_dim_role":[],"category_dim_epoch":[],
-            "sort":["online_time"],"gender":[],"creation_status":[],"online_time":[]]
+            // 红三方: default to hot_score. The online_time pool is only ~35 titles deep
+            // upstream, so the default category feed hit the end after two pages.
+            "sort":["hot_score"],"gender":[],"creation_status":[],"online_time":[]]
         let aliases = ["theme":"category_dim_theme","setting":"category_dim_role","background":"category_dim_epoch","status":"creation_status","days":"online_time"]
         for (key,value) in filters where !value.isEmpty { selected[aliases[key] ?? key] = value.split(separator: ",").map(String.init) }
         return selected

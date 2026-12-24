@@ -98,6 +98,7 @@ final class LibraryStore: ObservableObject {
             scoped.hiddenThrough[entry.id] = max(scoped.hiddenThrough[entry.id] ?? .distantPast, max(entry.updatedAt, Date()))
         }
         scoped.removeHistory(id: entry.id)
+        clearWatchedMarks(ids: [entry.id])
         historyRemoved.send((owner, entry.id))
     }
 
@@ -126,6 +127,7 @@ final class LibraryStore: ObservableObject {
             }
         }
         scoped.clearHistory()
+        clearWatchedMarks(ids: Set(visible.map(\.id)))
         historyRemoved.send((owner, nil))
     }
 
@@ -135,7 +137,8 @@ final class LibraryStore: ObservableObject {
         else {
             let old = progress(for: drama.id)
             favorites.insert(LibraryEntry(drama: drama, episodeID: old?.episodeID ?? "", episodeIndex: old?.episodeIndex ?? 1,
-                                          position: old?.position ?? 0, updatedAt: Date(), completed: old?.completed ?? false), at: 0)
+                                          position: old?.position ?? 0, updatedAt: Date(), completed: old?.completed ?? false,
+                                          watchedEpisodes: old?.watchedEpisodes), at: 0)
             favorites = normalized(favorites)
         }
         save()
@@ -145,8 +148,14 @@ final class LibraryStore: ObservableObject {
     func record(drama: Drama, episode: Episode, position: Double) {
         guard !storageLocked else { return }
         guard !drama.id.isEmpty, !episode.id.isEmpty, position.isFinite else { return }
+        // Freeze the legacy seed on first play, then record only episodes actually played:
+        // jumping ahead must not mark the skipped episodes as watched.
+        let old = progress(for: drama.id)
+        var watched = Set(old?.watchedEpisodes ?? old?.seededWatched ?? [])
+        watched.insert(episode.index)
         let entry = LibraryEntry(drama: drama, episodeID: episode.id, episodeIndex: episode.index,
-                                 position: max(0, position), updatedAt: Date())
+                                 position: max(0, position), updatedAt: Date(),
+                                 watchedEpisodes: Array(watched.filter { $0 >= 1 }.sorted().prefix(2000)))
         history.removeAll { $0.id == drama.id }
         history.insert(entry, at: 0)
         history = normalized(history)
@@ -179,6 +188,17 @@ final class LibraryStore: ObservableObject {
     func flush() {
         save()
         accountStore?.store.flush()
+    }
+
+    /// Deleting history also clears watched marks; the favorites copy must not resurrect them
+    /// through progress(for:)'s fallback.
+    private func clearWatchedMarks(ids: Set<String>) {
+        var changed = false
+        for index in favorites.indices where ids.contains(favorites[index].id) && favorites[index].watchedEpisodes != nil {
+            favorites[index].watchedEpisodes = []
+            changed = true
+        }
+        if changed { save() }
     }
 
     private func normalized(_ values: [LibraryEntry]) -> [LibraryEntry] {

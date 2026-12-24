@@ -299,7 +299,7 @@ struct MyView: View {
         if updates.hasPendingUpdate, let manifest = updates.manifest {
             return "发现新版本 v\(manifest.version) · 版本与许可"
         }
-        return "有个果 v\(appShortVersion) · 检查更新"
+        return "红三方 v\(appShortVersion)"
     }
 
     @ViewBuilder
@@ -517,9 +517,9 @@ struct AboutView: View {
                         .background(Color(hex: 0xFFF9F6), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("有个果")
+                        Text("红三方")
                             .font(.title3.bold())
-                        Text("iOS \(appVersionText)")
+                        Text("\(platformName) \(appVersionText)")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -527,6 +527,7 @@ struct AboutView: View {
                 .padding(.vertical, 6)
             }
 
+#if !targetEnvironment(macCatalyst)
             Section {
                 NavigationLink {
                     UpdateView()
@@ -599,11 +600,68 @@ struct AboutView: View {
             } footer: {
                 Text("开启后每次启动静默检查新版本；自动线路依次尝试官方 GitHub、gh-proxy、ghfast 和 gh.monlor。")
             }
+#else
+            Section {
+                Link(destination: URL(string: "https://github.com/zgyi9023/hongguo-ios/releases/latest")!) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "arrow.down.app.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .background(model.appearance.accent.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("检查更新")
+                                .font(.body.weight(.medium))
+                            Text("Mac 版在 GitHub 发布页下载新版 zip，覆盖替换即可")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .accessibilityIdentifier("about.macUpdates")
+            } header: {
+                Text("版本更新")
+            } footer: {
+                Text("Mac 版暂不支持应用内自动更新（全能签源为 iOS IPA 流程，不适用于 Mac）。新版本发布在自有仓库 zgyi9023/hongguo-ios 的 Releases，下载 zip 解压后覆盖替换旧 App，本地数据保留。")
+            }
+#endif
 
             Section {
-                Link(destination: URL(string: "https://github.com/OOIUa/hongguo-ios")!) {
+                Link(destination: URL(string: "https://github.com/zgyi9023/hongguo-ios")!) {
                     HStack {
                         Text("开源项目与发布页")
+                            .foregroundStyle(model.appearance.ink)
+                        Spacer()
+                        Text("zgyi9023/hongguo-ios")
+                            .font(.caption)
+                            .foregroundStyle(model.appearance.muted)
+                    }
+                }
+                Link(destination: URL(string: "https://github.com/zgyi9023/hongguo-ios/releases/latest")!) {
+                    HStack {
+                        Text("最新版本下载")
+                            .foregroundStyle(model.appearance.ink)
+                        Spacer()
+                        Text("GitHub Releases")
+                            .font(.caption)
+                            .foregroundStyle(model.appearance.muted)
+                    }
+                }
+                Link(destination: URL(string: "https://github.com/zgyi9023/hongguo-android")!) {
+                    HStack {
+                        Text("红三方 Android 版")
+                            .foregroundStyle(model.appearance.ink)
+                        Spacer()
+                        Text("zgyi9023/hongguo-android")
+                            .font(.caption)
+                            .foregroundStyle(model.appearance.muted)
+                    }
+                }
+                Link(destination: URL(string: "https://github.com/OOIUa/hongguo-ios")!) {
+                    HStack {
+                        Text("上游项目")
                             .foregroundStyle(model.appearance.ink)
                         Spacer()
                         Text("OOIUa/hongguo-ios")
@@ -613,7 +671,7 @@ struct AboutView: View {
                 }
                 Link(destination: URL(string: "https://github.com/OOIUa/hongguo-android")!) {
                     HStack {
-                        Text("Android 原项目")
+                        Text("上游 Android 项目")
                             .foregroundStyle(model.appearance.ink)
                         Spacer()
                         Text("OOIUa/hongguo-android")
@@ -625,7 +683,7 @@ struct AboutView: View {
             } header: {
                 Text("开源与许可")
             } footer: {
-                Text("本项目基于有个果 Android 移植，分发版本须保留开源许可与对应源码。离线剧集独立于播放缓存，卸载会移除下载，未登录时的本地记录在卸载后移除。")
+                Text("红三方是基于有个果 iOS（上游 OOIUa/hongguo-ios）的改版，非官方客户端；分发版本须保留开源许可与对应源码。离线剧集独立于播放缓存，卸载会移除下载，未登录时的本地记录在卸载后移除。")
             }
         }
         .scrollContentBackground(.hidden)
@@ -644,4 +702,12 @@ private var appShortVersion: String {
 private var appVersionText: String {
     let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
     return "\(appShortVersion) (\(build))"
+}
+
+private var platformName: String {
+    #if targetEnvironment(macCatalyst)
+    return "Mac"
+    #else
+    return "iOS"
+    #endif
 }

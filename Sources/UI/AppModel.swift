@@ -171,8 +171,14 @@ final class AppModel: ObservableObject {
         automaticPictureInPicture = defaults.bool(forKey: "automaticPictureInPicture")
         backgroundPlayback = defaults.bool(forKey: "backgroundPlayback")
         portraitHideStatusBar = defaults.bool(forKey: "portraitHideStatusBar")
+        #if targetEnvironment(macCatalyst)
+        // Mac 红三方: resource-first defaults — no speculative decode/network until asked.
+        preloadRecommend = defaults.object(forKey: "preloadRecommend") as? Bool ?? false
+        preloadNext = defaults.object(forKey: "preloadNext") as? Bool ?? false
+        #else
         preloadRecommend = defaults.object(forKey: "preloadRecommend") as? Bool ?? true
         preloadNext = defaults.object(forKey: "preloadNext") as? Bool ?? true
+        #endif
         let saved = defaults.float(forKey: "speed")
         speed = PlaybackSpeed.normalize(saved)
         speedPopupStyle = defaults.string(forKey: "speedPopupStyle").flatMap(SpeedPopupStyle.init(rawValue:)) ?? .glass

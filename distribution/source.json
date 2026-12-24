@@ -1,43 +1,8 @@
 {
-  "name": "有个果",
-  "message": "软件开源地址：https://github.com/OOIUa/hongguo-ios，如在使用中遇到问题/建议需求，请提交issue，本仓库不提供签名功能，请自行使用签名安装",
-  "identifier": "ooiua.hongguo-ios.source",
-  "sourceURL": "https://raw.githubusercontent.com/OOIUa/hongguo-ios/main/distribution/source.json",
-  "sourceicon": "https://raw.githubusercontent.com/OOIUa/hongguo-ios/v0.2.2/distribution/icon.png",
-  "apps": [
-    {
-      "name": "有个果（测试版 v0.2.3-beta.1）",
-      "type": "1",
-      "bundleIdentifier": "com.ooiua.hongguo.ios",
-      "version": "0.2.3-beta.1",
-      "build": 44,
-      "minimumOSVersion": "16.0",
-      "versionDate": "2026-12-18T09:05:37Z",
-      "versionDescription": "测试版 v0.2.3-beta.1，供手动安装验证。\n支持下载选集、管理离线剧集、切换剧季、预约待上线作品和本机上线提醒。\n新增 AirPlay 入口和 DLNA 电视投屏，支持手动添加电视。自动发现需要签名具备组播权限。\n精简竖屏播放控件，增加模糊背景和拉伸填充。首页三个频道分别去重。\n优化账号恢复和联网重试，观看进度同步开关按账号保存。\n未签名 IPA，需使用本人的证书签名后安装。",
-      "lock": "0",
-      "downloadURL": "https://github.com/OOIUa/hongguo-ios/releases/download/v0.2.3-beta.1/Hongguo-iOS-0.2.3-beta.1-unsigned.ipa",
-      "isLanZouCloud": "0",
-      "iconURL": "https://raw.githubusercontent.com/OOIUa/hongguo-ios/v0.2.3-beta.1/distribution/icon.png",
-      "tintColor": "E8463F",
-      "size": "4953094",
-      "sha256": "f0f100a9225128295ef25a4f5918b2f90e80196b05890a2592b97a1b30e1e818"
-    },
-    {
-      "name": "有个果",
-      "type": "1",
-      "bundleIdentifier": "com.ooiua.hongguo.ios",
-      "version": "0.2.2",
-      "build": 43,
-      "minimumOSVersion": "16.0",
-      "versionDate": "2026-12-16T15:31:49Z",
-      "versionDescription": "修复部分剧集无法开始播放、声音偏小以及返回首页后试看进度丢失的问题。\n首页新增「真人剧」，发现页支持左右滑动切换频道。片单新增「概览」和「追更」，可在「我的」查看观看统计。\n支持 0.5× 至 3× 无级调速、画面比例切换、横屏调节亮度和音量，以及边看边读评论。\n优化首页续播、推荐预加载、云端收藏和真人剧预约，支持境外手机号验证码登录。\n未签名 IPA，需使用本人的证书签名后安装。",
-      "lock": "0",
-      "downloadURL": "https://github.com/OOIUa/hongguo-ios/releases/download/v0.2.2/Hongguo-iOS-0.2.2-unsigned.ipa",
-      "isLanZouCloud": "0",
-      "iconURL": "https://raw.githubusercontent.com/OOIUa/hongguo-ios/v0.2.2/distribution/icon.png",
-      "tintColor": "E8463F",
-      "size": "4545893",
-      "sha256": "f2f6452256669cf830c9efafc8aaa4d1b26b719da561c2f6a98e976a29dad56c"
-    }
-  ]
+  "name": "红三方",
+  "message": "红三方（有个果 iOS 改版）软件源。开源地址：https://github.com/zgyi9023/hongguo-ios 。iOS 版暂未发布，当前仅发布 Mac 版（见 GitHub Releases）；本源暂无可安装条目，iOS 发布后会在此更新。本仓库不提供签名功能，请自行使用签名安装。",
+  "identifier": "zgyi9023.hongguo-ios.source",
+  "sourceURL": "https://raw.githubusercontent.com/zgyi9023/hongguo-ios/hongsanfang/distribution/source.json",
+  "sourceicon": "https://raw.githubusercontent.com/zgyi9023/hongguo-ios/hongsanfang/distribution/icon.png",
+  "apps": []
 }

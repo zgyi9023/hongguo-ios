@@ -297,7 +297,7 @@ struct TVPlaybackView: View {
                             Text("\(clock(scrubbing ? preview : control.seconds)) / \(clock(control.length))").font(.caption.monospacedDigit())
                         }
                         Picker("选集", selection: Binding(get: { control.index }, set: { control.connect(tv, episode: $0) })) {
-                            ForEach(session.detail.episodes.indices, id: \.self) { i in Text("第 \(session.detail.episodes[i].index) 集").tag(i) }
+                            ForEach(session.detail.episodes.indices, id: \.self) { i in Text("第 \(session.detail.episodes[i].index) 集" + (i != control.index && (session.app.progress(for: session.detail.drama.id)?.isWatched(session.detail.episodes[i].index) ?? false) ? "（已看）" : "")).tag(i) }
                         }
                         Button(control.playing ? "暂停" : "继续播放") { control.control() }
                     }.disabled(control.busy)

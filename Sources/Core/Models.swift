@@ -504,6 +504,15 @@ struct LibraryEntry: Identifiable, Codable, Hashable, Sendable {
     var position: Double
     var updatedAt: Date
     var completed = false
+    /// Explicitly watched episode indices. nil = legacy/cloud record: seed from progress
+    /// (episodes up to the furthest recorded one count as watched, matching Android 红三方).
+    var watchedEpisodes: [Int]? = nil
+
+    var seededWatched: [Int] { episodeIndex > 0 ? Array(1...min(episodeIndex, 2000)) : [] }
+    func isWatched(_ index: Int) -> Bool {
+        if let watchedEpisodes { return watchedEpisodes.contains(index) }
+        return index >= 1 && index <= episodeIndex
+    }
 
     var seriesCompleted: Bool { completed && drama.episodeCount > 0 && episodeIndex >= drama.episodeCount }
 
@@ -558,5 +567,6 @@ extension LibraryEntry {
         position = try fields.decode(Double.self, forKey: .position)
         updatedAt = try fields.decode(Date.self, forKey: .updatedAt)
         completed = try fields.decodeIfPresent(Bool.self, forKey: .completed) ?? false
+        watchedEpisodes = try fields.decodeIfPresent([Int].self, forKey: .watchedEpisodes)
     }
 }

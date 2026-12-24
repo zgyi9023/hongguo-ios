@@ -60,8 +60,9 @@ struct CatalogLoaderSelfTest {
         precondition(loader.error != nil && loader.dramas == [first, second])
         loader.itemAppeared(second) { preconditionFailure("Repeated a failed page") }
         loader.load { offset in
-            precondition(offset == 20)
-            return DramaPage(dramas: [first, second], hasMore: true, nextOffset: 40)
+            // All-duplicate pages with an advancing cursor continue a bounded number of times.
+            precondition([20, 40, 60, 80].contains(offset))
+            return DramaPage(dramas: [first, second], hasMore: true, nextOffset: offset + 20)
         }
         await wait { !loader.isLoading }
         precondition(!loader.hasMore && loader.dramas == [first, second])
@@ -83,17 +84,17 @@ struct CatalogLoaderSelfTest {
         await wait { !cached.isLoading }
         precondition(!cached.hasMore && cached.dramas == [first, second, third])
 
-        // A server that repeats the first card indefinitely must stop after one follow-up.
+        // A server that repeats the first card indefinitely must stop after bounded follow-ups.
         let duplicate = CatalogLoader()
         duplicate.hydrateStartupCache([first])
         var repeats = 0
         duplicate.loadBehindStartupCache {
             repeats += 1
-            precondition(repeats <= 2)
+            precondition(repeats <= 4)
             return DramaPage(dramas: [first], hasMore: true, nextOffset: repeats)
         }
         await wait { !duplicate.isLoading }
-        precondition(repeats == 2 && !duplicate.hasMore && duplicate.dramas == [first])
+        precondition(repeats == 4 && !duplicate.hasMore && duplicate.dramas == [first])
         duplicate.load(reset: true) { _ in DramaPage(dramas: [], hasMore: true, nextOffset: 5) }
         await wait { !duplicate.isLoading }
         precondition(duplicate.dramas.isEmpty && duplicate.hasLoaded && !duplicate.hasMore)

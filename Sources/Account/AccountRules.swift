@@ -140,9 +140,12 @@ enum AccountRules {
             let drama = mergingMetadata(other.drama, update: latest.drama)
             let sameObservation = !latest.episodeID.isEmpty && latest.episodeID == other.episodeID &&
                 latest.updatedAt == other.updatedAt && latest.position == other.position
+            let watched = Set(latest.watchedEpisodes ?? latest.seededWatched)
+                .union(other.watchedEpisodes ?? other.seededWatched)
             byID[entry.id] = LibraryEntry(drama: drama, episodeID: latest.episodeID, episodeIndex: latest.episodeIndex,
                                          position: latest.position, updatedAt: latest.updatedAt,
-                                         completed: latest.completed || (sameObservation && other.completed))
+                                         completed: latest.completed || (sameObservation && other.completed),
+                                         watchedEpisodes: Array(watched.sorted().prefix(2000)))
         }
         return Array(order.compactMap { byID[$0] }.sorted { $0.updatedAt > $1.updatedAt }.prefix(limit))
     }

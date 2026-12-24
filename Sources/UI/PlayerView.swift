@@ -15,15 +15,14 @@ struct PlayerScreen: View {
     @ObservedObject private var sleepTimer: SleepTimerController
     @StateObject private var surface = PlayerSurface()
     @StateObject private var volumeController = SystemVolumeController()
-    @State private var episodesVisible = false
+    /// One sheet(item:) for all player panels instead of several .sheet modifiers on one view.
+    private enum PlayerSheet: Identifiable { case episodes, danmaku, more, detail; var id: Self { self } }
+    @State private var activeSheet: PlayerSheet?
     @State private var pendingSeason: SeasonPlayback?
     @State private var speedsVisible = false
-    @State private var danmakuVisible = false
     @State private var commentsVisible = false
-    @State private var moreVisible = false
     @State private var moreSubview: PlayerMoreSubview = .main
     /// 短剧详情 over the player; the episode waits paused underneath and goes on when the sheet closes.
-    @State private var detailVisible = false
     @State private var resumeAfterDetail = false
     // Page drag: the current picture follows the finger and the neighbouring episode number slides in.
     @State private var pageHeight: CGFloat = 1
@@ -56,7 +55,7 @@ struct PlayerScreen: View {
     private var touchLocked: Bool { orientationBeforeTouchLock != nil }
     /// Holding for 2× hides the same elements, for as long as the hold lasts.
     private var chromeHidden: Bool { touchLocked || cleanScreen || session.holding }
-    private var playerPanelOpen: Bool { episodesVisible || speedsVisible || danmakuVisible || commentsVisible || detailVisible || moreVisible }
+    private var playerPanelOpen: Bool { activeSheet != nil || speedsVisible || commentsVisible }
     private var usingLevelControl: Bool { openLevel != nil || touchingLevel != nil }
     private var showLevelControls: Bool {
         landscape && scenePhase == .active && !chromeHidden && !playerPanelOpen && !surface.pipActive && !surface.pipStarting
@@ -127,10 +126,14 @@ struct PlayerScreen: View {
         .preferredColorScheme(.dark)
             .statusBarHidden(landscape || portraitImmersive)
             .persistentSystemOverlays(landscape && chromeHidden ? .hidden : .automatic)
-            .sheet(isPresented: $episodesVisible, onDismiss: startPendingSeason) { episodeSheet }
-            .sheet(isPresented: $danmakuVisible) { danmakuSheet }
-            .sheet(isPresented: $moreVisible) { moreSheet }
-            .sheet(isPresented: $detailVisible, onDismiss: detailClosed) { detailSheet }
+            .sheet(item: $activeSheet, onDismiss: { startPendingSeason(); detailClosed() }) { sheet in
+                switch sheet {
+                case .episodes: episodeSheet
+                case .danmaku: danmakuSheet
+                case .more: moreSheet
+                case .detail: detailSheet
+                }
+            }
             .task {
                 session.setSceneActive(scenePhase == .active)
                 surface.bind(session)
@@ -207,14 +210,11 @@ struct PlayerScreen: View {
                 try? await Task.sleep(for: .seconds(4))
                 if !Task.isCancelled { cleanScreen = true }
             }
-            .onChange(of: episodesVisible) { shown in if shown { session.endHold(); clearLandscapeGestureHud() } }
+            .onChange(of: activeSheet) { shown in if shown != nil { session.endHold(); clearLandscapeGestureHud() } }
             .onChange(of: speedsVisible) { shown in
                 if shown { session.endHold(); clearLandscapeGestureHud() }
                 else { session.cancelSpeedPreview() }
             }
-            .onChange(of: danmakuVisible) { shown in if shown { session.endHold(); clearLandscapeGestureHud() } }
-            .onChange(of: moreVisible) { shown in if shown { session.endHold(); clearLandscapeGestureHud() } }
-            .onChange(of: detailVisible) { shown in if shown { session.endHold(); clearLandscapeGestureHud() } }
             .onChange(of: surface.pipActive) { active in if active { clearLandscapeGestureHud() } }
             .onChange(of: session.app.preloadNext) { _ in session.preferencesChanged() }
             .onChange(of: session.app.autoNext) { _ in session.preferencesChanged() }
@@ -545,7 +545,7 @@ struct PlayerScreen: View {
     private func openDetail() {
         resumeAfterDetail = session.isPlaying
         if session.isPlaying { session.pause() }
-        detailVisible = true
+        activeSheet = .detail
     }
 
     private func detailClosed() {
@@ -778,7 +778,7 @@ struct PlayerScreen: View {
             if let sleepBadge = sleepTimer.badgeText {
                 Button {
                     moreSubview = .timer
-                    moreVisible = true
+                    activeSheet = .more
                 } label: {
                     Label(sleepBadge, systemImage: "moon.zzz.fill")
                         .font(.caption2.weight(.semibold).monospacedDigit())
@@ -792,7 +792,7 @@ struct PlayerScreen: View {
 
             Button {
                 moreSubview = .main
-                moreVisible = true
+                activeSheet = .more
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.title3.weight(.semibold))
@@ -830,7 +830,7 @@ struct PlayerScreen: View {
             }
             Button {
                 moreSubview = .main
-                moreVisible = true
+                activeSheet = .more
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.title3.weight(.semibold))
@@ -932,7 +932,7 @@ struct PlayerScreen: View {
     }
 
     private func errorPanel(_ message: String) -> some View {
-        VStack(spacing: 16) { Image(systemName: "exclamationmark.circle").font(.largeTitle); Text(message).font(.subheadline).multilineTextAlignment(.center).lineLimit(5); HStack(spacing: 15) { Button("重试", action: session.retry).buttonStyle(.borderedProminent).tint(Color(hex: 0xC94426)); Button("选择其他集") { episodesVisible = true }.buttonStyle(.bordered) } }.padding(25).background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 20))
+        VStack(spacing: 16) { Image(systemName: "exclamationmark.circle").font(.largeTitle); Text(message).font(.subheadline).multilineTextAlignment(.center).lineLimit(5); HStack(spacing: 15) { Button("重试", action: session.retry).buttonStyle(.borderedProminent).tint(Color(hex: 0xC94426)); Button("选择其他集") { activeSheet = .episodes }.buttonStyle(.bordered) } }.padding(25).background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 20))
     }
 
     private var portraitBottomBar: some View {
@@ -943,7 +943,7 @@ struct PlayerScreen: View {
         let accent = Color(hex: 0xF08058)
         return VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Button { episodesVisible = true } label: {
+                Button { activeSheet = .episodes } label: {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) {
                             Image(systemName: "list.bullet.rectangle.fill").foregroundStyle(accent)
@@ -1025,9 +1025,9 @@ struct PlayerScreen: View {
                 Spacer(minLength: 0)
                 DanmakuControl(enabled: model.danmaku.enabled,
                     onToggle: { var next = model.danmaku; next.enabled.toggle(); session.app.setDanmaku(next) },
-                    onSettings: { danmakuVisible = true })
+                    onSettings: { activeSheet = .danmaku })
                 Button { speedsVisible = true } label: { Text(PlaybackSpeed.label(model.speed)).font(.subheadline.weight(.semibold)).frame(minWidth: 52, minHeight: 44).contentShape(Rectangle()) }.accessibilityLabel("播放倍速").accessibilityValue(PlaybackSpeed.label(model.speed)).accessibilityIdentifier("player.speed")
-                Button { episodesVisible = true } label: { Label("选集", systemImage: "square.grid.2x2").font(.subheadline.weight(.semibold)).frame(minHeight: 44).contentShape(Rectangle()) }.accessibilityIdentifier("player.episodes")
+                Button { activeSheet = .episodes } label: { Label("选集", systemImage: "square.grid.2x2").font(.subheadline.weight(.semibold)).frame(minHeight: 44).contentShape(Rectangle()) }.accessibilityIdentifier("player.episodes")
                 Button(action: exitFullScreen) { Image(systemName: "arrow.down.right.and.arrow.up.left").frame(width: 40, height: 44).contentShape(Rectangle()) }.accessibilityLabel("退出全屏").accessibilityIdentifier("player.exitFullScreen")
             }.buttonStyle(.plain)
         }
@@ -1048,15 +1048,15 @@ struct PlayerScreen: View {
             EpisodeSelectionGrid(model: model, detail: session.detail, selected: session.index,
                                  inPlayer: true, offlineOnly: session.offlineOnly, selectSeason: { detail in
                 pendingSeason = SeasonPlayback(detail: detail, owner: account.playbackToken)
-                episodesVisible = false
+                activeSheet = nil
             }) { index in
-                episodesVisible = false
+                activeSheet = nil
                 if index != session.index { session.go(to: index) }
                 else if session.error != nil { session.retry() }
             }
             .navigationTitle(session.detail.episodeCountLabel("全部"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { episodesVisible = false } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { activeSheet = nil } } }
         }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible).preferredColorScheme(.dark)
     }
 
@@ -1073,7 +1073,7 @@ struct PlayerScreen: View {
     private var detailSheet: some View {
         NavigationStack {
             DetailView(drama: session.detail.drama)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { detailVisible = false } } }
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { activeSheet = nil } } }
         }.environment(\.colorScheme, session.app.isDark ? .dark : .light).preferredColorScheme(session.app.isDark ? .dark : .light)
         .presentationDragIndicator(.visible)
     }
@@ -1109,7 +1109,7 @@ struct PlayerScreen: View {
                     }
                 }
             },
-            onDismiss: { moreVisible = false }
+            onDismiss: { activeSheet = nil }
         )
         .presentationDetents([.height(moreSubview == .main || moreSubview == .timer ? 500 : 410), .large])
         .presentationDragIndicator(.visible)
@@ -1119,7 +1119,7 @@ struct PlayerScreen: View {
     private var danmakuSheet: some View {
         NavigationStack { DanmakuSettingsPanel(model: session.app)
             .navigationTitle("弹幕设置").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { danmakuVisible = false } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { activeSheet = nil } } }
         }.presentationDetents([.height(415), .large]).presentationDragIndicator(.visible).preferredColorScheme(.dark)
     }
 }
@@ -1194,7 +1194,7 @@ struct LibraryEpisodeSheet: View {
     }
 }
 
-private struct EpisodeSelectionGrid: View {
+struct EpisodeSelectionGrid: View {
     @ObservedObject var model: AppModel
     let detail: DramaDetail
     let selected: Int
@@ -1228,14 +1228,15 @@ private struct EpisodeSelectionGrid: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 49), spacing: 10)], spacing: 12) {
                     ForEach(Array(detail.episodes.enumerated()), id: \.element.id) { index, episode in
                         let current = index == selected
+                        let watched = !current && (model.progress(for: detail.drama.id)?.isWatched(episode.index) ?? false)
                         Button { select(index) } label: {
                             Text("\(episode.index)").font(.subheadline.weight(.semibold))
                                 .frame(maxWidth: .infinity).frame(height: 48)
-                                .foregroundStyle(current ? Color.white : colors.ink)
+                                .foregroundStyle(current ? Color.white : colors.ink.opacity(watched ? 0.45 : 1))
                                 .background(current ? Color(hex: 0xC94426) : unselectedBackground, in: RoundedRectangle(cornerRadius: 11))
                         }
                         .buttonStyle(.plain)
-                        .episodeMarker(episode, newAfter: baseline, color: current ? .white : colors.accent)
+                        .episodeMarker(episode, newAfter: baseline, color: current ? .white : colors.accent, watched: watched)
                     }
                 }
             }

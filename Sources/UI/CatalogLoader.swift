@@ -71,17 +71,22 @@ final class CatalogLoader: ObservableObject {
                 var requested = start
                 var page = try await fetch(requested)
                 try Task.checkCancellation()
-                // A cached card already appeared, so another onAppear cannot advance a matching
-                // first page. Give the next cursor one chance without looping through duplicates.
-                if let cachedID, page.hasMore, page.nextOffset > requested, !page.dramas.isEmpty,
-                   page.dramas.allSatisfy({ $0.id == cachedID }) {
+                guard let self, self.generation == ticket else { return }
+                // Empty or all-duplicate pages with an advancing cursor are windows inside the
+                // pool, not the end (红三方 pagination fix). Continue from the new cursor a
+                // bounded number of times; a stationary cursor or explicit end still stops.
+                var existing = Set(self.dramas.map(\.id))
+                if let cachedID { existing.insert(cachedID) }
+                var fresh = page.dramas.filter { existing.insert($0.id).inserted }
+                var continuations = 0
+                while fresh.isEmpty, page.hasMore, page.nextOffset > requested, continuations < 3 {
+                    continuations += 1
                     requested = page.nextOffset
                     page = try await fetch(requested)
                     try Task.checkCancellation()
+                    guard self.generation == ticket else { return }
+                    fresh = page.dramas.filter { existing.insert($0.id).inserted }
                 }
-                guard let self, self.generation == ticket else { return }
-                var existing = Set(self.dramas.map(\.id))
-                let fresh = page.dramas.filter { existing.insert($0.id).inserted }
                 self.dramas += fresh
                 self.hasMore = page.hasMore && !fresh.isEmpty && page.nextOffset > requested
                 self.offset = page.nextOffset
@@ -118,7 +123,12 @@ final class CatalogLoader: ObservableObject {
     /// Fills URLCache, which AsyncImage reads, with the next covers (about 50 KB each, cacheable for a year).
     func preloadCovers(after index: Int) {
         guard dramas.indices.contains(index) else { return }
-        for next in dramas[(index + 1)...].prefix(9) where preloadedCovers.insert(next.coverURL).inserted {
+        #if targetEnvironment(macCatalyst)
+        let coverPrefetchCount = 4
+        #else
+        let coverPrefetchCount = 9
+        #endif
+        for next in dramas[(index + 1)...].prefix(coverPrefetchCount) where preloadedCovers.insert(next.coverURL).inserted {
             guard let url = URL(string: next.coverURL), url.scheme == "https" else { continue }
             URLSession.shared.dataTask(with: url).resume()
         }

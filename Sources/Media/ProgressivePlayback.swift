@@ -8,7 +8,7 @@ final class ProgressivePlayback: NSObject, AVAssetResourceLoaderDelegate, @unche
     let asset: AVURLAsset
     let source: ProgressiveSource
     private let length: Int
-    private let queue = DispatchQueue(label: "com.ooiua.hongguo.progressive-loader")
+    private let queue = DispatchQueue(label: "com.hongguo.hongsanfang.progressive-loader")
     private var requests: [ObjectIdentifier: (AVAssetResourceLoadingRequest, Task<Void, Never>)] = [:]
     private var pauseChange: Task<Void, Never>?
     private var closed = false

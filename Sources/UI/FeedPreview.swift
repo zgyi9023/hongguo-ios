@@ -388,7 +388,12 @@ final class FeedPreview: ObservableObject {
             }
         }
         observedPlayer = player
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] time in
+        #if targetEnvironment(macCatalyst)
+        let progressInterval = 0.5
+        #else
+        let progressInterval = 0.25
+        #endif
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: progressInterval, preferredTimescale: 600), queue: .main) { [weak self] time in
             let current = time.seconds
             Task { @MainActor in
                 guard let self, self.ticket == ticket, !self.ended, self.pendingSeek == nil else { return }
@@ -429,7 +434,8 @@ final class FeedPreview: ObservableObject {
     private func updateProgress(_ seconds: Double) {
         let duration = self.duration
         guard seconds.isFinite, duration > 0 else { return }
-        progress = min(max(seconds / duration, 0), 1)
+        let next = min(max(seconds / duration, 0), 1)
+        if abs(next - progress) > 0.001 { progress = next }
     }
 
     func markRendered(for player: AVPlayer) {

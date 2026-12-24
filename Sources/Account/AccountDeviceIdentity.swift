@@ -114,6 +114,13 @@ enum AccountStorageKey {
     }
 
     static func key(service: String, create: Bool) throws -> SymmetricKey {
+        #if targetEnvironment(macCatalyst)
+        // Ad-hoc signed Catalyst builds have no keychain entitlement: SecItemAdd
+        // fails with errSecMissingEntitlement (-34018) with or without
+        // kSecAttrAccessible (verified on device). A previously stored file key
+        // stays authoritative so a later signed build keeps decrypting old data.
+        if let stored = try fileKey(service: service) { return stored }
+        #endif
         let query = query(service: service)
         var read = query
         read[kSecReturnData as String] = true
@@ -121,17 +128,91 @@ enum AccountStorageKey {
         var result: CFTypeRef?
         let status = SecItemCopyMatching(read as CFDictionary, &result)
         if status == errSecSuccess, let bytes = result as? Data, bytes.count == 32 { return SymmetricKey(data: bytes) }
-        guard create, status == errSecItemNotFound else { throw HGError.message("账号安全存储暂不可用") }
+        guard create else {
+            throw HGError.message(status == errSecItemNotFound ? "账号安全存储暂不可用" : "账号安全存储暂不可用（\(status)）")
+        }
+        guard status == errSecItemNotFound else { throw HGError.message("账号安全存储暂不可用（\(status)）") }
         let key = SymmetricKey(size: .bits256)
         var add = query
         add[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        guard SecItemAdd(add as CFDictionary, nil) == errSecSuccess else { throw HGError.message("账号加密密钥保存失败") }
-        return key
+        let addStatus = SecItemAdd(add as CFDictionary, nil)
+        if addStatus == errSecSuccess { return key }
+        #if targetEnvironment(macCatalyst)
+        // Keychain unavailable (missing entitlement): fall back to a 0600 file
+        // inside the app container. Weaker than the keychain — anyone who can
+        // read the user's container can read the key — but it is the only
+        // storage an unsigned/ad-hoc Mac build can rely on. A future
+        // developer-signed build will find this file first (see above) and
+        // keep working; migrating it into the keychain can happen then.
+        return try storeFileKey(key, service: service, keychainStatus: addStatus)
+        #else
+        throw HGError.message("账号加密密钥保存失败（\(addStatus)）")
+        #endif
     }
 
     static func clear(service: String) throws {
+        #if targetEnvironment(macCatalyst)
+        try removeFileKey(service: service)
+        #endif
         let result = SecItemDelete(query(service: service) as CFDictionary)
-        guard result == errSecSuccess || result == errSecItemNotFound else { throw HGError.message("账号密钥清理失败") }
+        #if targetEnvironment(macCatalyst)
+        // -34018: nothing could ever have been stored in the keychain.
+        guard result == errSecSuccess || result == errSecItemNotFound || result == errSecMissingEntitlement else {
+            throw HGError.message("账号密钥清理失败（\(result)）")
+        }
+        #else
+        guard result == errSecSuccess || result == errSecItemNotFound else {
+            throw HGError.message("账号密钥清理失败（\(result)）")
+        }
+        #endif
     }
+
+    #if targetEnvironment(macCatalyst)
+    private static func fileURL(service: String) -> URL {
+        let safe = service.replacingOccurrences(of: "/", with: "_")
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Hongguo/AccountKeys/\(safe).key")
+    }
+
+    private static func fileKey(service: String) throws -> SymmetricKey? {
+        let url = fileURL(service: service)
+        let data: Data
+        do { data = try Data(contentsOf: url) }
+        catch CocoaError.fileReadNoSuchFile { return nil }
+        catch { throw HGError.message("账号加密密钥读取失败") }
+        guard data.count == 32 else { throw HGError.message("账号加密密钥文件已损坏") }
+        return SymmetricKey(data: data)
+    }
+
+    private static func storeFileKey(_ key: SymmetricKey, service: String, keychainStatus: OSStatus) throws -> SymmetricKey {
+        let url = fileURL(service: service)
+        do {
+            var directory = url.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+            var dirValues = URLResourceValues(); dirValues.isExcludedFromBackup = true
+            try? directory.setResourceValues(dirValues)
+            let bytes = key.withUnsafeBytes { Data($0) }
+            try bytes.write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            var file = url
+            var values = URLResourceValues(); values.isExcludedFromBackup = true
+            try? file.setResourceValues(values)
+        } catch {
+            // Another writer may have stored a key first; prefer the stored one.
+            if let stored = try? fileKey(service: service) { return stored }
+            throw HGError.message("账号加密密钥保存失败（钥匙串 \(keychainStatus)，文件兜底也失败）")
+        }
+        return key
+    }
+
+    private static func removeFileKey(service: String) throws {
+        let url = fileURL(service: service)
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        do { try FileManager.default.removeItem(at: url) }
+        catch { throw HGError.message("账号密钥清理失败") }
+    }
+    #endif
 }

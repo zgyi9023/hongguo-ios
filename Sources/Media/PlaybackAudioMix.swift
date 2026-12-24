@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import AVFoundation
+import CoreAudio
 import MediaToolbox
 
 /// Install once before queueing. The tap travels with the item across preview, full screen and PiP.

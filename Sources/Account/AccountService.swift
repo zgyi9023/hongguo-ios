@@ -892,7 +892,8 @@ final class AccountService: ObservableObject {
         result = AccountRules.mergingHistory(result + (await fetchRecords(candidate)))
         let enriched = try await enrich(result.map(\.drama), candidate: candidate, ticket: ticket)
         return zip(result, enriched).map { item, drama in
-            LibraryEntry(drama: drama, episodeID: item.episodeID, episodeIndex: item.episodeIndex, position: item.position, updatedAt: item.updatedAt)
+            LibraryEntry(drama: drama, episodeID: item.episodeID, episodeIndex: item.episodeIndex, position: item.position, updatedAt: item.updatedAt,
+                         completed: item.completed, watchedEpisodes: item.watchedEpisodes)
         }
     }
     private func allReservations(_ candidate: AccountCredentials, requireComplete: Bool = false) async throws -> [CloudReservation] {

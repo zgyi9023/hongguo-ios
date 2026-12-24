@@ -1,3 +1,14 @@
+# 红三方改版说明（覆盖以下上游说明）
+
+本仓库是红三方改版（fork 自 OOIUa/hongguo-ios，默认分支 `hongsanfang`，自有仓库 `zgyi9023/hongguo-ios`）。以下为上游原项目记忆，仅作参考，其中与本说明冲突的以本说明为准：
+
+- 不要使用上游作者身份提交；提交作者用仓库所有者自己的 Git 配置。
+- 当前只发布 Mac Catalyst 版（ad-hoc 签名 zip，tag `mac-vX.Y.Z`，附 GitHub Release）；iOS 版暂未发布，全能签源为占位、暂无 `distribution/update.json`。
+- 应用内更新/关于页已切自有仓库；`scripts/` 发布脚本仍含上游仓库/Bundle ID 常量，iOS 首次发布前需改自有值并重新验证，不要直接按上游流程发版。
+- 账号加密密钥在 Mac 上因无钥匙串 entitlement 存容器文件（0600），iOS 仍用钥匙串；钥匙串 service 名保留旧值以兼容已存数据，不要改名。
+
+---
+
 # 项目记忆
 
 ## 用户已确认的交付方式

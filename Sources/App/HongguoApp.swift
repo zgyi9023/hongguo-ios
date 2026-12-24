@@ -1,4 +1,7 @@
 import SwiftUI
+#if DEBUG
+import UIKit
+#endif
 import UserNotifications
 
 @main
@@ -9,10 +12,21 @@ struct HongguoApp: App {
     @StateObject private var library = LibraryStore.shared
     /// The default cache is small; covers are preloaded into it, and are about 50 KB each.
     init() {
+        #if targetEnvironment(macCatalyst)
+        URLCache.shared = URLCache(memoryCapacity: 16 * 1024 * 1024, diskCapacity: 100 * 1024 * 1024)
+        #else
         URLCache.shared = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 200 * 1024 * 1024)
+        #endif
         UNUserNotificationCenter.current().delegate = LocalReservations.shared
     }
-    var body: some Scene { WindowGroup { RootView().environmentObject(model).environmentObject(library) } }
+    var body: some Scene {
+        #if targetEnvironment(macCatalyst)
+        WindowGroup { RootView().environmentObject(model).environmentObject(library)
+            .frame(minWidth: 900, minHeight: 600) }
+        #else
+        WindowGroup { RootView().environmentObject(model).environmentObject(library) }
+        #endif
+    }
 }
 
 struct RootView: View {
@@ -24,6 +38,10 @@ struct RootView: View {
     @State private var welcomeVisible = false
     @State private var pendingTheme = AppTheme.immersive
     @ObservedObject private var reservations = LocalReservations.shared
+    #if DEBUG
+    @State private var debugDetailDrama: Drama?
+    @State private var debugGridDetail: DramaDetail?
+    #endif
 
     var body: some View {
         RootTabView(selection: model.tabSelection)
@@ -43,6 +61,26 @@ struct RootView: View {
             model.recommendationPreloads.clear()
         }
         .modifier(LaunchUpdatePrompt(deferred: updatePromptDeferred))
+
+        #if DEBUG
+        .task { await debugSnapshotIfRequested() }
+        .fullScreenCover(item: $debugDetailDrama) { drama in
+            NavigationStack { DetailView(drama: drama) }
+                .environmentObject(model).environmentObject(library)
+        }
+        .fullScreenCover(isPresented: Binding(get: { debugGridDetail != nil }, set: { if !$0 { debugGridDetail = nil } })) {
+            if let detail = debugGridDetail {
+                NavigationStack {
+                    EpisodeSelectionGrid(model: model, detail: detail, selected: 8, inPlayer: true,
+                                         selectSeason: { _ in }, select: { _ in })
+                        .navigationTitle(detail.episodeCountLabel("全部"))
+                        .navigationBarTitleDisplayMode(.inline)
+                }
+                .preferredColorScheme(.dark)
+                .environmentObject(model).environmentObject(library)
+            }
+        }
+        #endif
         .task {
             AccountService.shared.setAppActive(scenePhase == .active)
             await AccountService.shared.restoreAtLaunch()
@@ -135,7 +173,62 @@ private struct LaunchUpdatePrompt: ViewModifier {
                 // Delay automatic launch update check so cold-start feed and preview playback get full network priority.
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
                 guard !Task.isCancelled else { return }
+                #if !targetEnvironment(macCatalyst)
                 release = await UpdateService.shared.checkOnLaunch()
+                #endif
             }
     }
 }
+
+#if DEBUG
+extension RootView {
+    /// Headless verification hook (Debug only): HONGSANFANG_DEBUG_SNAPSHOT=/path.png
+    /// HONGSANFANG_DEBUG_ACTION=home|discover|play renders the key window to a PNG.
+    @MainActor func debugSnapshotIfRequested() async {
+        let env = ProcessInfo.processInfo.environment
+        guard let path = env["HONGSANFANG_DEBUG_SNAPSHOT"] else { return }
+        let action = env["HONGSANFANG_DEBUG_ACTION"] ?? "home"
+        try? await Task.sleep(nanoseconds: 6_000_000_000)
+        if action == "discover" {
+            model.tabSelection.index = 1
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+        } else if action == "play" {
+            if let page = try? await DramaAPI.shared.home(feed: "recommend", offset: 0),
+               let first = page.dramas.first {
+                model.play(first)
+            }
+            try? await Task.sleep(nanoseconds: 9_000_000_000)
+        } else if action == "watched-detail" || action == "watched-player" {
+            // Seed watched marks (episodes 1-8 actually recorded) on a long series, then render
+            // the detail episode grid or the player episode sheet for visual verification.
+            if let page = try? await DramaAPI.shared.home(feed: "recommend", offset: 0),
+               let candidate = page.dramas.first(where: { $0.episodeCount >= 20 }),
+               let detail = try? await DramaAPI.shared.detail(drama: candidate), detail.episodes.count >= 12 {
+                for episode in detail.episodes.prefix(8) {
+                    library.record(drama: detail.drama, episode: episode, position: 30)
+                }
+                library.flush()
+                if action == "watched-detail" {
+                    debugDetailDrama = detail.drama
+                    try? await Task.sleep(nanoseconds: 6_000_000_000)
+                } else {
+                    // Render the in-player episode grid directly: Catalyst modal sheets do not
+                    // appear in drawHierarchy snapshots, so presenting the sheet proves nothing here.
+                    debugGridDetail = detail
+                    try? await Task.sleep(nanoseconds: 6_000_000_000)
+                }
+            }
+        }
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        // Catalyst sheets may live in their own window: dump every visible window.
+        let windows = scene.windows.filter { !$0.isHidden && $0.alpha > 0 }
+        for (index, window) in windows.enumerated() {
+            let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
+            let image = renderer.image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+            if let data = image.pngData() {
+                try? data.write(to: URL(fileURLWithPath: index == windows.count - 1 ? path : path + ".w\(index).png"))
+            }
+        }
+    }
+}
+#endif
