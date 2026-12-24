@@ -125,6 +125,9 @@ struct SettingsView: View {
             }
         }
         .scrollContentBackground(.hidden)
+        #if targetEnvironment(macCatalyst)
+        .frame(maxWidth: 880).frame(maxWidth: .infinity)
+        #endif
         .appBackground(model.appearance)
         .tint(model.appearance.accent)
         .navigationTitle("软件设置")

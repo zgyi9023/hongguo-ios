@@ -68,6 +68,19 @@ extension DramaAPI {
     /// （空值不写，避免污染签名串）。
     static func deviceQuery(_ identity: RegisteredIdentity) -> [String: String] {
         var values = PlaybackRequestProfile.parameters
+        #if DEBUG
+        // Ladder diagnosis only: does a TV/iOS-shaped profile unlock other codecs (e.g. H.264)?
+        switch ProcessInfo.processInfo.environment["HONGSANFANG_DEBUG_PROFILE"] {
+        case "tv":
+            values["dragon_device_type"] = "tv"; values["device_type"] = "TV"
+            values["resolution"] = "1920*1080"; values["dpi"] = "320"; values["is_android_pad_screen"] = "1"
+        case "ios":
+            values["device_platform"] = "ios"; values["os"] = "ios"; values["device_type"] = "iPhone16,2"
+            values["device_brand"] = "Apple"; values["os_version"] = "18.0"; values["host_abi"] = "arm64"
+            values["channel"] = "App Store"; values["dragon_device_type"] = "phone"
+        default: break
+        }
+        #endif
         values["cdid"] = identity.cdid
         values["iid"] = identity.installID
         values["device_id"] = identity.deviceID

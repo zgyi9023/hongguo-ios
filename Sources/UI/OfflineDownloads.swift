@@ -213,6 +213,105 @@ struct OfflineDownloadsView: View {
         }
     }
     var body: some View {
+        Group {
+            #if targetEnvironment(macCatalyst)
+            desktopBody
+            #else
+            phoneBody
+            #endif
+        }
+        .confirmationDialog("删除选中的 \(removals.count) 集下载？", isPresented: Binding(
+            get: { !removals.isEmpty }, set: { if !$0 { removals = [] } }), titleVisibility: .visible, presenting: removals) { entries in
+                Button("删除下载", role: .destructive) { entries.forEach(store.remove) }
+            }
+    }
+
+    #if targetEnvironment(macCatalyst)
+    private var desktopBody: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("下载").font(.largeTitle.bold()).foregroundStyle(app.appearance.ink)
+                if let message = store.message { Text(message).foregroundStyle(.secondary) }
+                if !store.jobs.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("下载队列").font(.headline).foregroundStyle(app.appearance.ink)
+                        ForEach(store.jobs) { job in
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text("\(job.drama.title) · 第 \(job.episode.index) 集").lineLimit(2)
+                                    Text(job.state).font(.caption).foregroundStyle(.secondary)
+                                    if job.waiting { ProgressView(value: job.fraction) }
+                                }
+                                Spacer()
+                                Button(job.waiting ? "暂停" : (job.state == "已暂停" ? "继续" : "重试")) { store.toggle(job) }
+                                Button("取消", role: .destructive) { store.cancel(job) }
+                            }
+                            .padding(14)
+                            .background(app.appearance.surface, in: RoundedRectangle(cornerRadius: 14))
+                        }
+                        Text("请保持应用在前台。暂停后会从该集开头重试，已完成的分集不受影响。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if store.saved.isEmpty && store.jobs.isEmpty {
+                    EmptyStateView(symbol: "arrow.down.circle", title: "暂无下载", message: "在剧集详情或播放页的「更多」中选择下载。")
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 16, alignment: .top)], spacing: 16) {
+                    ForEach(groups, id: \.first?.drama.id) { group in
+                        if let first = group.first {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(alignment: .top, spacing: 12) {
+                                    DesktopPosterImage(drama: first.drama).frame(width: 74)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(first.drama.title).font(.headline)
+                                            .foregroundStyle(app.appearance.ink).lineLimit(2)
+                                        Text("已下载 \(group.count) 集 · \(ByteCountFormatter.string(fromByteCount: group.reduce(0) { $0 + $1.bytes }, countStyle: .file))")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                        Spacer(minLength: 0)
+                                        Button(role: .destructive) { removals = group } label: {
+                                            Label("删除整剧", systemImage: "trash").font(.caption.weight(.semibold))
+                                        }
+                                        .buttonStyle(.plain).foregroundStyle(.red)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                WrapFlowLayout(spacing: 8) {
+                                    ForEach(group) { entry in
+                                        Button {
+                                            let detail = DramaDetail(drama: entry.drama, episodes: group.map(\.episode))
+                                            app.play(detail, index: group.firstIndex(where: { $0.id == entry.id }), offlineOnly: true)
+                                        } label: {
+                                            Label("第 \(entry.episode.index) 集", systemImage: "play.fill")
+                                                .font(.caption.weight(.semibold))
+                                                .padding(.horizontal, 10).frame(height: 30)
+                                                .background(app.appearance.soft, in: Capsule())
+                                        }
+                                        .buttonStyle(.plain).foregroundStyle(app.appearance.ink)
+                                        .accessibilityIdentifier("download.play." + entry.id)
+                                        .contextMenu {
+                                            Button(role: .destructive) { removals = [entry] } label: {
+                                                Label("删除本集下载", systemImage: "trash")
+                                            }
+                                        }
+                                        .help("\(entry.definition) · \(ByteCountFormatter.string(fromByteCount: entry.bytes, countStyle: .file))，右键删除")
+                                    }
+                                }
+                            }
+                            .padding(16)
+                            .background(app.appearance.surface, in: RoundedRectangle(cornerRadius: 16))
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 24).padding(.vertical, 18)
+            .desktopPageWidth(1280)
+        }
+        .appBackground(app.appearance)
+        .navigationTitle("下载管理").navigationBarTitleDisplayMode(.inline)
+    }
+    #endif
+
+    private var phoneBody: some View {
         List {
             if let message = store.message { Text(message).foregroundStyle(.secondary) }
             if !store.jobs.isEmpty {
@@ -260,9 +359,5 @@ struct OfflineDownloadsView: View {
                 }
             }
         }.navigationTitle("下载管理").navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("删除选中的 \(removals.count) 集下载？", isPresented: Binding(
-            get: { !removals.isEmpty }, set: { if !$0 { removals = [] } }), titleVisibility: .visible, presenting: removals) { entries in
-                Button("删除下载", role: .destructive) { entries.forEach(store.remove) }
-            }
     }
 }

@@ -95,6 +95,9 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private var pages: some View {
+        #if targetEnvironment(macCatalyst)
+        content(section)
+        #else
         if editing {
             content(section)
         } else {
@@ -120,6 +123,7 @@ struct LibraryView: View {
                 page = fraction > 0.001 ? min(max(value, 0), CGFloat(channels.count - 1)) : nil
             }
         }
+        #endif
     }
 
     @ViewBuilder private func content(_ channel: LibraryChannel) -> some View {
@@ -245,6 +249,7 @@ private struct LibraryGrid: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var account = AccountService.shared
+    @State private var detailDrama: Drama?
     private var entries: [LibraryEntry] {
         if !favorites { return library.visibleHistory(owner: owner, cloud: account.history) }
         guard let owner, owner == account.historyOwner else { return library.favorites }
@@ -264,11 +269,18 @@ private struct LibraryGrid: View {
                 }
                 if entries.isEmpty && !library.storageLocked { EmptyStateView(symbol: favorites ? "star" : "clock.arrow.circlepath", title: favorites ? "把喜欢的故事留在这里" : "从一部好剧开始", message: favorites ? "在首页、详情或播放器中点星标收藏。" : "开始播放后，这里会记住看到哪一集。") }
                 else {
-                    LazyVGrid(columns: threePosterColumns, spacing: 18) { ForEach(entries) { entry in libraryCell(entry) } }
+                    LazyVGrid(columns: {
+                        #if targetEnvironment(macCatalyst)
+                        return desktopPosterColumns
+                        #else
+                        return threePosterColumns
+                        #endif
+                    }(), spacing: 18) { ForEach(entries) { entry in libraryCell(entry) } }
                 }
                 if owner == nil && !entries.isEmpty { Text("未登录时收藏与历史各最多保留 200 部，登录红果账号后可跨设备同步。").font(.caption).lineSpacing(4).foregroundStyle(model.appearance.muted).padding(.top, 12) }
         }
         .onChange(of: entries.isEmpty) { empty in if empty { editing = false } }
+        .navigationDestination(forItem: $detailDrama) { DetailView(drama: $0) }
         .task(id: "\(favorites)-\(owner ?? "")") {
             if favorites, owner != nil { await account.backfillPlaceholderFavoritesIfNeeded() }
         }
@@ -284,6 +296,22 @@ private struct LibraryGrid: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        #if targetEnvironment(macCatalyst)
+        .contextMenu {
+            Button { model.play(drama, resume: progress.episodeIndex > 0 ? progress : nil) } label: {
+                Label(progress.episodeIndex > 0 ? "继续播放" : "播放", systemImage: "play.fill")
+            }
+            Button { detailDrama = drama } label: { Label("查看详情", systemImage: "info.circle") }
+            Divider()
+            Button(role: .destructive) {
+                if favorites { model.removeFavorite(entry.drama) }
+                else { library.removeFromVisibleHistory(entry, owner: owner) }
+            } label: {
+                Label(favorites ? "移除收藏" : "删除观看记录", systemImage: "trash")
+            }
+            .disabled(busy)
+        }
+        #endif
         .overlay(alignment: .topTrailing) {
             if editing {
                 Button(role: .destructive) { if favorites { model.removeFavorite(entry.drama) } else { library.removeFromVisibleHistory(entry, owner: owner) } } label: {

@@ -1352,6 +1352,8 @@ struct DiscoverView: View {
     @State private var filtersVisible = false
     @State private var filtersError: String?
     @State private var filtersLoading = false
+    @State private var desktopQuery = ""
+    @State private var desktopSearchTerm: String?
     private let genres = ["short_play", "comic_series", "ai_series"]
 
     private func genreTitle(_ value: String) -> String {
@@ -1364,6 +1366,24 @@ struct DiscoverView: View {
     }
 
     var body: some View {
+        Group {
+            #if targetEnvironment(macCatalyst)
+            desktopBody
+            #else
+            phoneBody
+            #endif
+        }
+        .task(id: genre) {
+            selection = [:]
+            draft = [:]
+            groups = []
+            load(reset: true)
+            await loadFilters()
+        }
+        .sheet(isPresented: $filtersVisible) { filterSheet }
+    }
+
+    private var phoneBody: some View {
         CatalogColumns(spacing: 16) {
             HStack(spacing: 10) {
                 ChannelStrip(items: genres, selection: $genre, prefix: "discover", page: swipePage,
@@ -1439,15 +1459,97 @@ struct DiscoverView: View {
         .navigationTitle("发现")
         .appBackground(model.appearance).tabRoot(model.appearance)
         .refreshable { load(reset: true) }
-        .task(id: genre) {
-            selection = [:]
-            draft = [:]
-            groups = []
-            load(reset: true)
-            await loadFilters()
-        }
-        .sheet(isPresented: $filtersVisible) { filterSheet }
     }
+
+    #if targetEnvironment(macCatalyst)
+    /// Desktop 找剧: persistent search, genre + every filter group as chip rows, poster wall.
+    private var desktopBody: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    Text("找剧").font(.largeTitle.bold()).foregroundStyle(model.appearance.ink)
+                    Spacer()
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(model.appearance.muted)
+                        TextField("搜索剧名或关键词，回车搜索", text: $desktopQuery)
+                            .textFieldStyle(.plain)
+                            .onSubmit {
+                                let term = desktopQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !term.isEmpty { desktopSearchTerm = term }
+                            }
+                        if !desktopQuery.isEmpty {
+                            Button { desktopQuery = "" } label: { Image(systemName: "xmark.circle.fill") }
+                                .buttonStyle(.plain).foregroundStyle(model.appearance.muted)
+                                .accessibilityLabel("清空搜索")
+                        }
+                    }
+                    .padding(.horizontal, 14).frame(width: 380, height: 40)
+                    .background(model.appearance.surface, in: Capsule())
+                    .overlay(Capsule().stroke(model.appearance.ink.opacity(0.14), lineWidth: 1))
+                    .background {
+                        Button("") { desktopQuery = "" }
+                            .keyboardShortcut(.escape, modifiers: [])
+                            .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+                    }
+                }
+                HStack(spacing: 8) {
+                    ForEach(genres, id: \.self) { value in
+                        ChoiceChip(title: genreTitle(value), selected: genre == value) { genre = value }
+                    }
+                    Spacer()
+                    if !selection.isEmpty {
+                        Button("清除筛选（\(selection.count)）") { selection = [:]; load(reset: true) }
+                            .font(.caption.weight(.semibold)).foregroundStyle(model.appearance.accent)
+                            .buttonStyle(.plain)
+                    }
+                }
+                ForEach(groups) { group in
+                    HStack(alignment: .top, spacing: 10) {
+                        Text(group.name).font(.caption.weight(.semibold))
+                            .foregroundStyle(model.appearance.muted)
+                            .frame(width: 64, alignment: .leading).padding(.top, 14)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                          HStack(spacing: 8) {
+                            ChoiceChip(title: "全部", selected: selection[group.id] == nil) {
+                                if selection[group.id] != nil { selection.removeValue(forKey: group.id); load(reset: true) }
+                            }
+                            ForEach(group.options.filter { !$0.id.isEmpty }, id: \.id) { option in
+                                let active = selection[group.id] == option.id
+                                ChoiceChip(title: option.name, selected: active) {
+                                    if active { selection.removeValue(forKey: group.id) }
+                                    else { selection[group.id] = option.id }
+                                    load(reset: true)
+                                }
+                            }
+                          }
+                          .padding(.vertical, 1)
+                        }
+                    }
+                }
+                if filtersLoading && groups.isEmpty { ProgressView().controlSize(.small) }
+                LazyVGrid(columns: desktopPosterColumns, spacing: 20) {
+                    ForEach(loader.dramas) { drama in
+                        NavigationLink { DetailView(drama: drama) } label: {
+                            DesktopPosterCard(drama: drama,
+                                              progressLabel: model.progress(for: drama.id)?.progressLabel)
+                        }
+                        .buttonStyle(.plain)
+                        .onAppear { loader.itemAppeared(drama) { load() } }
+                    }
+                }
+                if loader.dramas.isEmpty && !loader.isLoading && loader.error == nil {
+                    EmptyStateView(symbol: "line.3.horizontal.decrease.circle", title: "没有符合条件的剧集", message: "试试减少筛选条件，或切换内容类型。")
+                }
+                LoadMoreView(loader: loader) { load(reset: loader.dramas.isEmpty) }
+            }
+            .padding(.horizontal, 24).padding(.vertical, 18)
+            .desktopPageWidth(1280)
+        }
+        .navigationTitle("找剧")
+        .appBackground(model.appearance).tabRoot(model.appearance)
+        .navigationDestination(forItem: $desktopSearchTerm) { term in SearchView(initialQuery: term) }
+    }
+    #endif
 
     private var channelSwipe: some Gesture {
         DragGesture(minimumDistance: 18, coordinateSpace: .named("discoverViewport"))
@@ -1634,7 +1736,19 @@ struct SearchView: View {
                     }
                 } else {
                     SectionHeading(title: "“\(submitted)”的结果", subtitle: "\(loader.dramas.count) 部")
+                    #if targetEnvironment(macCatalyst)
+                    LazyVGrid(columns: desktopPosterColumns, spacing: 20) {
+                        ForEach(loader.dramas) { drama in
+                            NavigationLink { DetailView(drama: drama) } label: {
+                                DesktopPosterCard(drama: drama, progressLabel: model.progress(for: drama.id)?.progressLabel)
+                            }
+                            .buttonStyle(.plain)
+                            .onAppear { loader.itemAppeared(drama) { load() } }
+                        }
+                    }
+                    #else
                     LazyVStack(spacing: 12) { ForEach(loader.dramas) { drama in DramaListRow(drama: drama).onAppear { loader.itemAppeared(drama) { load() } } } }
+                    #endif
                     if loader.dramas.isEmpty && !loader.isLoading && loader.error == nil { EmptyStateView(symbol: "doc.text.magnifyingglass", title: "没有找到相关短剧", message: "换一个关键词再试试。") }
                     LoadMoreView(loader: loader) { load(reset: loader.dramas.isEmpty) }
                 }

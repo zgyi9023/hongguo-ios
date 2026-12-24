@@ -226,3 +226,120 @@ struct WrapFlowLayout: Layout {
         }
     }
 }
+
+// MARK: - Desktop (Mac Catalyst) phase-2 components
+
+#if targetEnvironment(macCatalyst)
+import ImageIO
+import UIKit
+
+/// Poster decoded at card size instead of full resolution: a wall of originals would
+/// otherwise hold tens of MB of bitmaps for 150pt cards.
+struct DesktopPosterImage: View {
+    let drama: Drama
+    var maxPixel: CGFloat = 420
+    @State private var image: UIImage?
+
+    private static let cache = NSCache<NSString, UIImage>()
+
+    var body: some View {
+        GeometryReader { geometry in
+            Group {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    ZStack {
+                        LinearGradient(colors: [Color(hex: 0xDDC3AF), Color(hex: 0x8E7062)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+                        VStack(spacing: 8) {
+                            Image(systemName: "film").font(.title)
+                            Text(drama.title).font(.caption).multilineTextAlignment(.center).lineLimit(3)
+                        }.foregroundStyle(.white.opacity(0.9)).padding(12)
+                    }
+                }
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+        }
+        .aspectRatio(0.7, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .task(id: drama.coverURL) { await load() }
+        .accessibilityHidden(true)
+    }
+
+    private func load() async {
+        guard let url = URL(string: drama.coverURL), !drama.coverURL.isEmpty else { return }
+        let key = "\(drama.coverURL)|\(Int(maxPixel))" as NSString
+        if let cached = Self.cache.object(forKey: key) { image = cached; return }
+        guard let (data, _) = try? await URLSession.shared.data(from: url), !Task.isCancelled,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+              ] as CFDictionary) else { return }
+        let decoded = UIImage(cgImage: thumb)
+        Self.cache.setObject(decoded, forKey: key)
+        if !Task.isCancelled { image = decoded }
+    }
+}
+
+/// Poster-wall card: hover lift + play affordance, episode-count and watched-progress badges.
+struct DesktopPosterCard: View {
+    let drama: Drama
+    var progressLabel: String? = nil
+    @EnvironmentObject private var model: AppModel
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            DesktopPosterImage(drama: drama)
+                .overlay(alignment: .bottomTrailing) {
+                    if drama.episodeCount > 0 {
+                        Text("全 \(drama.episodeCount) 集").font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 4)
+                            .background(.black.opacity(0.62), in: Capsule()).padding(7)
+                    }
+                }
+                .overlay(alignment: .topLeading) {
+                    if let progressLabel {
+                        Text(progressLabel).font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 4)
+                            .background(model.appearance.accent.opacity(0.92), in: Capsule()).padding(7)
+                    }
+                }
+                .overlay {
+                    if hovering {
+                        ZStack {
+                            Color.black.opacity(0.28)
+                            Image(systemName: "play.circle.fill")
+                                .font(.system(size: 44)).foregroundStyle(.white.opacity(0.95))
+                                .shadow(radius: 6)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .allowsHitTesting(false)
+                    }
+                }
+            Text(drama.title).font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(model.appearance.ink).lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if drama.commentCount > 0 {
+                Text("\(drama.commentCount) 条评论").font(.caption2).foregroundStyle(model.appearance.muted)
+            }
+        }
+        .scaleEffect(hovering ? 1.03 : 1)
+        .animation(.easeOut(duration: 0.15), value: hovering)
+        .onHover { hovering = $0 }
+        .contentShape(Rectangle())
+    }
+}
+
+/// Adaptive poster-wall columns for desktop widths.
+let desktopPosterColumns = [GridItem(.adaptive(minimum: 148, maximum: 196), spacing: 16, alignment: .top)]
+
+extension View {
+    /// Centers desktop page content at a readable maximum width.
+    func desktopPageWidth(_ maxWidth: CGFloat = 1180) -> some View {
+        frame(maxWidth: maxWidth).frame(maxWidth: .infinity)
+    }
+}
+#endif

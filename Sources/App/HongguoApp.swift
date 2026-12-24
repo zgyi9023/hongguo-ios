@@ -201,6 +201,7 @@ extension RootView {
         let action = env["HONGSANFANG_DEBUG_ACTION"] ?? "home"
         try? await Task.sleep(nanoseconds: 6_000_000_000)
         if action == "discover" {
+            UserDefaults.standard.set("discover", forKey: "desktopSection")
             model.tabSelection.index = 1
             try? await Task.sleep(nanoseconds: 5_000_000_000)
         } else if action == "play" || action.hasPrefix("desktop-") {
@@ -228,6 +229,16 @@ extension RootView {
                     debugGridDetail = detail
                     try? await Task.sleep(nanoseconds: 6_000_000_000)
                 }
+            }
+        } else if action == "library" || action == "my" {
+            UserDefaults.standard.set(action, forKey: "desktopSection")
+            model.tabSelection.index = action == "library" ? 2 : 3
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+        } else if action == "detail-desktop" {
+            if let page = try? await DramaAPI.shared.home(feed: "recommend", offset: 0),
+               let first = page.dramas.first {
+                debugDetailDrama = first
+                try? await Task.sleep(nanoseconds: 7_000_000_000)
             }
         } else if action == "season-browse" {
             // Anchor on a multi-season series, browse another season in the grid:

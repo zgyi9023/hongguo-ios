@@ -45,6 +45,9 @@ struct MyView: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 20)
+                #if targetEnvironment(macCatalyst)
+                .desktopPageWidth(1120)
+                #endif
             }
         }
         .navigationTitle("我的")

@@ -456,6 +456,9 @@ actor DramaAPI {
     func modelTrack(_ model: [String: Any], quality: String = "", readFallback: (@Sendable (String) async throws -> [String: Any])? = nil) async throws -> VideoTrack {
         let read: @Sendable (String) async throws -> [String: Any] = readFallback ?? { [self] in try await request(url: try await checkedFallback($0), body: nil, headers: ["User-Agent":PlaybackRegistration.userAgent]) }
         let address = fallbackURL(model["fallback_api"])
+        #if DEBUG
+        await debugCodecProbe(model: model, address: address, read: read)
+        #endif
         let inlineRows = (model["video_list"] as? [Any])?.count ?? (model["video_list"] as? [String: Any])?.count ?? 0
         guard inlineRows > 0 else {
             return try await fallbackTrack(try fallbackInfo(try await read(address)), address: address, quality: quality, read: read)
@@ -535,6 +538,72 @@ actor DramaAPI {
         parts.percentEncodedQueryItems = items
         return parts.string
     }
+
+    #if DEBUG
+    private var debugCodecProbed = false
+
+    /// One-shot ladder probe (HONGSANFANG_DEBUG_CODEC_PROBE=/path): logs the inline ladder plus the
+    /// fallback address re-read under each codec_type variant, so H.264 availability is measured, not guessed.
+    private func debugCodecProbe(model: [String: Any], address: String,
+                                 read: @Sendable (String) async throws -> [String: Any]) async {
+        guard !debugCodecProbed, let path = ProcessInfo.processInfo.environment["HONGSANFANG_DEBUG_CODEC_PROBE"] else { return }
+        debugCodecProbed = true
+        var lines = ["== inline (current Android novelread profile, device_level=\(debugDeviceLevelOverride ?? 1)) ==",
+                     Self.debugLadder(model)]
+        if ProcessInfo.processInfo.environment["HONGSANFANG_DEBUG_CODEC_PROBE_INLINE"] == "1" {
+            lines.append("fallback variants skipped (inline only)")
+        } else if address.isEmpty {
+            lines.append("fallback_api: (none)")
+        } else {
+            let original = URLComponents(string: address)?.queryItems?
+                .first { $0.name == "codec_type" }?.value ?? "(absent)"
+            lines.append("fallback_api original codec_type=\(original)")
+            let variants: [(String, [URLQueryItem]?)] = [
+                ("original", nil),
+                ("codec_type=0", [URLQueryItem(name: "codec_type", value: "0")]),
+                ("codec_type=0&force_codec=h264", [URLQueryItem(name: "codec_type", value: "0"),
+                                                   URLQueryItem(name: "force_codec", value: "h264")]),
+                ("force_codec=h264", [URLQueryItem(name: "force_codec", value: "h264")]),
+                ("codec_type=1", [URLQueryItem(name: "codec_type", value: "1")]),
+                ("codec_type=2", [URLQueryItem(name: "codec_type", value: "2")]),
+                ("codec_type=3", [URLQueryItem(name: "codec_type", value: "3")]),
+                ("codec_type=4", [URLQueryItem(name: "codec_type", value: "4")]),
+            ]
+            for (label, query) in variants {
+                let target = query.flatMap { compatibleFallback(address, codec: $0) } ?? address
+                do {
+                    let info = try fallbackInfo(try await read(target))
+                    lines.append("== fallback \(label) ==\n\(Self.debugLadder(info))")
+                } catch {
+                    lines.append("== fallback \(label) == ERROR \(error.localizedDescription)")
+                }
+                try? await Task.sleep(nanoseconds: 400_000_000)
+            }
+        }
+        try? lines.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
+    }
+
+    private static func debugLadder(_ info: [String: Any]) -> String {
+        let rawList = info["video_list"]
+        let items = (rawList as? [Any] ?? Array(ProtocolJSON.dictionary(rawList).values)).map { ProtocolJSON.dictionary($0) }
+        guard !items.isEmpty else { return "(no video_list rows)" }
+        return items.map { item in
+            let meta = ProtocolJSON.dictionary(item["video_meta"])
+            let codec = ProtocolJSON.text(item["codec_type"] ?? meta["codec_type"])
+            let definition = ProtocolJSON.text(item["definition"] ?? meta["definition"] ?? item["quality_desc"])
+            let width = ProtocolJSON.integer(item["vwidth"] ?? item["width"] ?? meta["vwidth"] ?? meta["width"])
+            let height = ProtocolJSON.integer(item["vheight"] ?? item["height"] ?? meta["vheight"] ?? meta["height"])
+            let metrics = (Array(item.keys) + Array(meta.keys)).filter {
+                let key = $0.lowercased()
+                return key.contains("bitrate") || key.contains("size") || key.contains("fps") || key.contains("frame")
+            }.sorted().map { key in "\(key)=\(ProtocolJSON.text(item[key] ?? meta[key]))" }.joined(separator: " ")
+            let encryptInfo = ProtocolJSON.dictionary(item["encrypt_info"])
+            let encrypted = ProtocolJSON.text(encryptInfo["encrypt"])
+            let spade = !ProtocolJSON.text(item["spade_a"] ?? encryptInfo["spade_a"]).isEmpty
+            return "codec=\(codec) def=\(definition) \(width)x\(height) \(metrics) encrypt=\(encrypted.isEmpty ? "?" : encrypted) spade=\(spade)"
+        }.joined(separator: "\n")
+    }
+    #endif
 
     /// A replacement model must not name another video or another full duration where both sides declare them.
     private static func confirmSameVideo(_ reference: [String: Any], _ other: [String: Any]) throws {

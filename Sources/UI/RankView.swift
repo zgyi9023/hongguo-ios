@@ -56,7 +56,11 @@ struct RankView: View {
             }
 
             GeometryReader { geometry in
+                #if targetEnvironment(macCatalyst)
+                let maxWidth: CGFloat? = 1120
+                #else
                 let maxWidth: CGFloat? = geometry.size.width >= 640 ? 780 : nil
+                #endif
                 Group {
                     if let board {
                         DramaRankList(board: board).id(board)
@@ -119,12 +123,23 @@ private struct DramaRankList: View {
             LazyVStack(alignment: .leading, spacing: 11) {
                 if entries.count >= 3 {
                     dramaPodium(Array(entries.prefix(3)))
+                    #if targetEnvironment(macCatalyst)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 430), spacing: 12, alignment: .top)], spacing: 12) {
+                        ForEach(entries.dropFirst(3)) { entry in
+                            NavigationLink { DetailView(drama: entry.drama) } label: { row(entry) }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("rank.series.\(entry.id)")
+                                .onAppear { if entry.id == entries.last?.id { loadMore() } }
+                        }
+                    }
+                    #else
                     ForEach(entries.dropFirst(3)) { entry in
                         NavigationLink { DetailView(drama: entry.drama) } label: { row(entry) }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("rank.series.\(entry.id)")
                             .onAppear { if entry.id == entries.last?.id { loadMore() } }
                     }
+                    #endif
                 } else {
                     ForEach(entries) { entry in
                         NavigationLink { DetailView(drama: entry.drama) } label: { row(entry) }

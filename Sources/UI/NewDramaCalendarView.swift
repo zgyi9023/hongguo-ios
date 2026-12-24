@@ -258,7 +258,13 @@ struct NewDramaCalendarView: View {
                 message: tab == .today && genre == "short_play" ? "可以切换到「近 14 天」或稍后刷新查看。" : "可以切换分类或稍后刷新。"
             )
         } else {
-            LazyVGrid(columns: threePosterColumns, spacing: 16) {
+            LazyVGrid(columns: {
+                        #if targetEnvironment(macCatalyst)
+                        return desktopPosterColumns
+                        #else
+                        return threePosterColumns
+                        #endif
+                    }(), spacing: 16) {
                 ForEach(loader.dramas) { drama in
                     NavigationLink { DetailView(drama: drama) } label: {
                         EditorialPosterTile(
@@ -498,7 +504,13 @@ struct NewDramaCalendarView: View {
                             Text(group.heading).font(.subheadline.bold()).foregroundStyle(model.appearance.ink)
                             Text("\(group.items.count) 部").font(.caption).foregroundStyle(model.appearance.muted)
                         }
-                        LazyVGrid(columns: threePosterColumns, spacing: 16) {
+                        LazyVGrid(columns: {
+                        #if targetEnvironment(macCatalyst)
+                        return desktopPosterColumns
+                        #else
+                        return threePosterColumns
+                        #endif
+                    }(), spacing: 16) {
                             ForEach(group.items) { item in
                                 reservationTile(item)
                             }
@@ -512,7 +524,13 @@ struct NewDramaCalendarView: View {
                             Text("已上线预约作品").font(.subheadline.bold()).foregroundStyle(model.appearance.ink)
                             Text("\(online.count) 部").font(.caption).foregroundStyle(model.appearance.muted)
                         }
-                        LazyVGrid(columns: threePosterColumns, spacing: 16) {
+                        LazyVGrid(columns: {
+                        #if targetEnvironment(macCatalyst)
+                        return desktopPosterColumns
+                        #else
+                        return threePosterColumns
+                        #endif
+                    }(), spacing: 16) {
                             ForEach(online) { item in
                                 reservationTile(item)
                             }

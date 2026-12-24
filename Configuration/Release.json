@@ -1,6 +1,6 @@
 {
-  "version": "0.2.0",
-  "build": 5,
+  "version": "0.3.0",
+  "build": 6,
   "repository": "zgyi9023/hongguo-ios",
   "minimumOSVersion": "16.0",
   "minimumBuildSDK": "27.1",

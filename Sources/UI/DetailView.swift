@@ -96,6 +96,7 @@ struct DetailView: View {
     var resume: LibraryEntry? = nil
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: LibraryStore
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var account = AccountService.shared
     @State private var detail: DramaDetail?
     @State private var loading = false
@@ -122,12 +123,25 @@ struct DetailView: View {
             ZStack(alignment: wide ? .trailing : .bottom) {
                 HStack(alignment: .top, spacing: 0) {
                     if wide {
-                        ScrollView { information.padding(16) }.frame(width: geometry.size.width * 0.47)
+                        ScrollView { information.padding(16) }
+                            .frame(width: {
+                                #if targetEnvironment(macCatalyst)
+                                return min(430, max(340, geometry.size.width * 0.36))
+                                #else
+                                return geometry.size.width * 0.47
+                                #endif
+                            }())
                         Divider()
                     }
                     episodeScroll(wide: wide).frame(maxWidth: .infinity)
                 }
-                .safeAreaInset(edge: .bottom, spacing: 0) { playButton }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    #if targetEnvironment(macCatalyst)
+                    if !wide { playButton }
+                    #else
+                    playButton
+                    #endif
+                }
                 .accessibilityHidden(showReviews)
                 if showReviews {
                     Color.black.opacity(0.28).ignoresSafeArea().onTapGesture { showReviews = false }
@@ -141,6 +155,15 @@ struct DetailView: View {
                 }
             }
         }.appBackground(model.appearance).navigationTitle("剧集详情").navigationBarTitleDisplayMode(.inline)
+            #if targetEnvironment(macCatalyst)
+            .background {
+                Group {
+                    Button("") { dismiss() }.keyboardShortcut(.escape, modifiers: [])
+                    Button("") { dismiss() }.keyboardShortcut("[", modifiers: .command)
+                }
+                .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+            }
+            #endif
             .task(id: drama.id) { await reviews.open(seriesID: drama.id) }
             .task(id: drama.id) {
                 reverseEpisodes = false
@@ -295,6 +318,16 @@ struct DetailView: View {
                 .allowsHitTesting(false)
             }
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            #if targetEnvironment(macCatalyst)
+            if let detail, !detail.episodes.isEmpty {
+                Button { play(detail, index: selected) } label: {
+                    Label("播放第 \(detail.episodes[min(selected, detail.episodes.count - 1)].index) 集", systemImage: "play.fill")
+                        .font(.headline).frame(maxWidth: .infinity).frame(height: 46)
+                }
+                .buttonStyle(.borderedProminent).tint(model.appearance.accent)
+                .accessibilityIdentifier("detail.play")
+            }
+            #endif
             VStack(spacing: 8) {
                 favoriteButton
                 if let detail {
