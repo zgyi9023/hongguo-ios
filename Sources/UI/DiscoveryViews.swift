@@ -507,6 +507,23 @@ private struct ImmersiveFeed: View {
                         .animation(.easeOut(duration: 0.2), value: preview.holding)
                 }
             }
+            #if targetEnvironment(macCatalyst)
+            .overlay(alignment: .topTrailing) {
+                if discussion == nil, !loader.dramas.isEmpty {
+                    Text("滚轮 / ↑↓ 切换 · \(index + 1)/\(loader.dramas.count)")
+                        .font(.caption2.weight(.medium)).foregroundStyle(.white.opacity(0.55))
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(.black.opacity(0.35), in: Capsule())
+                        .padding(.top, 52).padding(.trailing, 14)
+                        .allowsHitTesting(false)
+                }
+            }
+            .background {
+                if discussion == nil {
+                    DesktopFeedInput { direction in stepFeed(direction) }
+                }
+            }
+            #endif
         }
         .toolbar(discussion == nil ? .automatic : .hidden, for: .tabBar)
         .modifier(RecommendationPreloadEffect(candidate: nextRecommendation, recent: preview.recent))
@@ -715,6 +732,20 @@ private struct ImmersiveFeed: View {
     }
 
     private var index: Int { current.flatMap { id in loader.dramas.firstIndex { $0.id == id } } ?? 0 }
+
+    #if targetEnvironment(macCatalyst)
+    /// Wheel/arrow stepping for the desktop feed; the paging scroll view supplies the
+    /// slide animation, this only moves the settled page (debounced in the input view).
+    private func stepFeed(_ direction: Int) {
+        let target = index + direction
+        guard loader.dramas.indices.contains(target) else { return }
+        if reduceMotion {
+            current = loader.dramas[target].id
+        } else {
+            withAnimation(.easeOut(duration: 0.3)) { current = loader.dramas[target].id }
+        }
+    }
+    #endif
     private var isLast: Bool { index >= loader.dramas.count - 1 }
 
     private var nextRecommendation: Drama? {
@@ -1781,3 +1812,92 @@ struct DramaListRow: View {
         }.buttonStyle(.plain)
     }
 }
+
+#if targetEnvironment(macCatalyst)
+/// Wheel + ↑/↓ capture for the desktop recommendation feed. The recognizer rides on an
+/// ancestor view so page buttons keep their clicks; accumulation + cooldown match the
+/// player's wheel episode switching so trackpad inertia cannot skip cards.
+private struct DesktopFeedInput: UIViewRepresentable {
+    let onStep: (Int) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onStep: onStep) }
+
+    func makeUIView(context: Context) -> KeyView {
+        let view = KeyView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.onStep = { [weak coordinator = context.coordinator] in coordinator?.onStep($0) }
+        context.coordinator.host = view
+        return view
+    }
+
+    func updateUIView(_ uiView: KeyView, context: Context) {
+        context.coordinator.onStep = onStep
+        context.coordinator.attachIfNeeded()
+    }
+
+    static func dismantleUIView(_ uiView: KeyView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    final class Coordinator: NSObject {
+        var onStep: (Int) -> Void
+        weak var host: UIView?
+        private weak var attachedTo: UIView?
+        private var recognizer: UIPanGestureRecognizer?
+        private var accumulated: CGFloat = 0
+        private var lastStepAt: TimeInterval = 0
+
+        init(onStep: @escaping (Int) -> Void) { self.onStep = onStep }
+
+        func attachIfNeeded() {
+            guard let host, let parent = host.superview, attachedTo !== parent else { return }
+            detach()
+            let scroll = UIPanGestureRecognizer(target: self, action: #selector(scrolled(_:)))
+            scroll.allowedScrollTypesMask = .continuous
+            scroll.maximumNumberOfTouches = 0
+            scroll.cancelsTouchesInView = false
+            parent.addGestureRecognizer(scroll)
+            recognizer = scroll
+            attachedTo = parent
+            host.becomeFirstResponder()
+        }
+
+        func detach() {
+            if let recognizer { attachedTo?.removeGestureRecognizer(recognizer) }
+            recognizer = nil
+            attachedTo = nil
+        }
+
+        @objc private func scrolled(_ gesture: UIPanGestureRecognizer) {
+            let dy = gesture.translation(in: gesture.view).y
+            gesture.setTranslation(.zero, in: gesture.view)
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - lastStepAt > 0.8 else { accumulated = 0; return }
+            accumulated += dy
+            if accumulated <= -40 {
+                accumulated = 0; lastStepAt = now; onStep(1)
+            } else if accumulated >= 40 {
+                accumulated = 0; lastStepAt = now; onStep(-1)
+            }
+        }
+    }
+
+    final class KeyView: UIView {
+        var onStep: ((Int) -> Void)?
+        override var canBecomeFirstResponder: Bool { true }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { becomeFirstResponder() }
+        }
+        override var keyCommands: [UIKeyCommand]? {
+            [
+                UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(stepUp)),
+                UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(stepDown)),
+            ]
+        }
+        @objc private func stepUp() { onStep?(-1) }
+        @objc private func stepDown() { onStep?(1) }
+    }
+}
+#endif

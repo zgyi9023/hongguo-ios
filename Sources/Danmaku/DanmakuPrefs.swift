@@ -55,6 +55,14 @@ enum DanmakuPrefs {
     static func coverage(_ value: Int) -> Int { min(max(value, 0), coverageLabels.count - 1) }
     static func effect(_ value: Int) -> Int { min(max(value, 0), effectLabels.count - 1) }
 
+    /// 显示区域：顶部带 / 全屏 / 底部带。顶部与底部按屏占比取带高，全屏忽略屏占比。
+    static let areaLabels = ["顶部", "全屏", "底部"]
+    static let areaDefault = 0
+    static let areaTop = 0
+    static let areaFull = 1
+    static let areaBottom = 2
+    static func area(_ value: Int) -> Int { min(max(value, 0), areaLabels.count - 1) }
+
     /// 当前档位对应的落盘值（千分数）。
     static func coveragePermille(_ value: Int) -> Int { coveragePermilleValues[coverage(value)] }
     /// 千分数吸附到最接近的一档，读盘时不必要求数值完全相等。
@@ -116,28 +124,37 @@ struct DanmakuSettings: Equatable, Sendable {
     var effect: Int = DanmakuPrefs.effectDefault
     var speed: Int = DanmakuPrefs.speedDefault
     var density: Int = DanmakuPrefs.densityDefault
+    var area: Int = DanmakuPrefs.areaDefault
     var blockedWords: [String] = []
 
     /// 把每一项夹回支持的档位；持久化里可能有旧版本写入的任意整数。
     func normalized() -> DanmakuSettings {
         DanmakuSettings(enabled: enabled, coverage: DanmakuPrefs.coverage(coverage), font: DanmakuPrefs.font(font),
                         opacity: DanmakuPrefs.opacity(opacity), effect: DanmakuPrefs.effect(effect), speed: DanmakuPrefs.speed(speed),
-                        density: DanmakuPrefs.density(density), blockedWords: DanmakuPrefs.normalizeBlockedWords(blockedWords))
+                        density: DanmakuPrefs.density(density), area: DanmakuPrefs.area(area),
+                        blockedWords: DanmakuPrefs.normalizeBlockedWords(blockedWords))
     }
 }
 
 extension DanmakuSettings {
     static func load(from defaults: UserDefaults) -> Self {
         let permille = defaults.integer(forKey: "danmaku_coverage_permille")
+        #if targetEnvironment(macCatalyst)
+        // Desktop windows sit farther from the eyes; start fully opaque there.
+        let opacityFallback = 100
+        #else
+        let opacityFallback = DanmakuPrefs.opacityDefault
+        #endif
         let blocked = defaults.stringArray(forKey: "danmaku_blocked_words") ?? []
         return Self(
             enabled: defaults.object(forKey: "danmaku_enabled") as? Bool ?? true,
             coverage: permille > 0 ? DanmakuPrefs.coverageFromPermille(permille) : DanmakuPrefs.coverageDefault,
             font: defaults.object(forKey: "danmaku_font") as? Int ?? DanmakuPrefs.fontDefault,
-            opacity: defaults.object(forKey: "danmaku_opacity") as? Int ?? DanmakuPrefs.opacityDefault,
+            opacity: defaults.object(forKey: "danmaku_opacity") as? Int ?? opacityFallback,
             effect: defaults.object(forKey: "danmaku_effect") as? Int ?? DanmakuPrefs.effectDefault,
             speed: defaults.object(forKey: "danmaku_speed") as? Int ?? DanmakuPrefs.speedDefault,
             density: defaults.object(forKey: "danmaku_density_v2") as? Int ?? DanmakuPrefs.densityDefault,
+            area: defaults.object(forKey: "danmaku_area") as? Int ?? DanmakuPrefs.areaDefault,
             blockedWords: blocked
         ).normalized()
     }
@@ -151,6 +168,7 @@ extension DanmakuSettings {
         defaults.set(settings.effect, forKey: "danmaku_effect")
         defaults.set(settings.speed, forKey: "danmaku_speed")
         defaults.set(settings.density, forKey: "danmaku_density_v2")
+        defaults.set(settings.area, forKey: "danmaku_area")
         defaults.set(settings.blockedWords, forKey: "danmaku_blocked_words")
     }
 }

@@ -33,6 +33,13 @@ struct SeasonSelector: View {
     @State private var reservationChange: ReservationChange?
     @State private var selected: String?
     @State private var error: String?
+    // Season strip scrolling: arrows + mouse drag for many-season series on desktop.
+    @State private var stripOffset: CGFloat = 0
+    @State private var stripContentWidth: CGFloat = 0
+    @State private var stripContainerWidth: CGFloat = 0
+    @State private var stripScrollBox: Any? // ScrollPosition, iOS 18+
+    @State private var stripDragStartOffset: CGFloat?
+    @State private var stripDragEndedAt = Date.distantPast
 
     var body: some View {
         let choices = RelatedWorks.seasonChoices(currentID: detail.drama.id, title: detail.drama.title, works: works)
@@ -44,14 +51,24 @@ struct SeasonSelector: View {
                      : "共 \(choices.count) 季 · 当前第 \(current.number) 季 · 浏览第 \(browsing!.number) 季")
                     .font(.caption.weight(.medium)).foregroundStyle(colors.muted)
                 ScrollViewReader { proxy in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(choices) { choice in
-                                seasonButton(choice).id(choice.number)
+                    HStack(spacing: 4) {
+                        if stripOverflows {
+                            stripArrow("chevron.left", enabled: stripOffset > 4, label: "向左滚动季列表") {
+                                scrollStrip(by: -stripContainerWidth * 0.8)
+                            }
+                        }
+                        stripScrollView(choices: choices, current: current, proxy: proxy)
+                        if stripOverflows {
+                            stripArrow("chevron.right",
+                                       enabled: stripOffset < stripContentWidth - stripContainerWidth - 4,
+                                       label: "向右滚动季列表") {
+                                scrollStrip(by: stripContainerWidth * 0.8)
                             }
                         }
                     }
-                    .onAppear { proxy.scrollTo(current.number, anchor: .center) }
+                    .onChange(of: browsingID) { _ in
+                        if let browsing { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(browsing.number) } }
+                    }
                 }
                 if let error { Text(error).font(.caption).foregroundStyle(colors.muted) }
             }
@@ -75,6 +92,88 @@ struct SeasonSelector: View {
         }
     }
 
+    private var stripOverflows: Bool {
+        stripContentWidth > stripContainerWidth + 4 && stripContainerWidth > 0
+    }
+
+    @available(iOS 18, *)
+    private var stripScrollBinding: Binding<ScrollPosition> {
+        Binding(get: { (stripScrollBox as? ScrollPosition) ?? ScrollPosition() },
+                set: { stripScrollBox = $0 })
+    }
+
+    private func scrollStrip(by delta: CGFloat) {
+        guard #available(iOS 18, *) else { return }
+        let maxOffset = max(0, stripContentWidth - stripContainerWidth)
+        let target = min(max(stripOffset + delta, 0), maxOffset)
+        withAnimation(.easeOut(duration: 0.3)) {
+            var position = (stripScrollBox as? ScrollPosition) ?? ScrollPosition()
+            position.scrollTo(x: target)
+            stripScrollBox = position
+        }
+    }
+
+    private func stripArrow(_ symbol: String, enabled: Bool, label: String,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(colors.ink.opacity(enabled ? 0.85 : 0.25))
+                .frame(width: 26, height: 44)
+                .background(colors.surface, in: RoundedRectangle(cornerRadius: 9))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(label)
+    }
+
+    @ViewBuilder
+    private func stripScrollView(choices: [SeasonChoice], current: SeasonChoice,
+                                 proxy: ScrollViewProxy) -> some View {
+        let strip = ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(choices) { choice in
+                    seasonButton(choice).id(choice.number)
+                }
+            }
+        }
+        .onAppear { proxy.scrollTo(current.number, anchor: .center) }
+        if #available(iOS 18, *) {
+            strip
+                .scrollPosition(stripScrollBinding)
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, value in
+                    stripOffset = value
+                }
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.width } action: { _, value in
+                    stripContentWidth = value
+                }
+                .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.width } action: { _, value in
+                    stripContainerWidth = value
+                }
+                // Mouse press-drag scrolls the strip on desktop; trackpad/shift-wheel
+                // keep the native scroll. A drag past the threshold suppresses the
+                // season tap on release.
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 8)
+                        .onChanged { drag in
+                            if stripDragStartOffset == nil { stripDragStartOffset = stripOffset }
+                            let maxOffset = max(0, stripContentWidth - stripContainerWidth)
+                            let target = min(max((stripDragStartOffset ?? 0) - drag.translation.width, 0), maxOffset)
+                            var position = (stripScrollBox as? ScrollPosition) ?? ScrollPosition()
+                            position.scrollTo(x: target)
+                            stripScrollBox = position
+                        }
+                        .onEnded { _ in
+                            stripDragStartOffset = nil
+                            stripDragEndedAt = Date()
+                        }
+                )
+        } else {
+            strip
+        }
+    }
+
     private func seasonButton(_ choice: SeasonChoice) -> some View {
         let current = choice.work == nil
         let browsing = (choice.work?.id ?? detail.drama.id) == browsingID
@@ -82,6 +181,7 @@ struct SeasonSelector: View {
         let reserved = choice.work.map { account.authenticated ? account.isReserved($0.id) : localReservations.contains($0.id) } ?? false
         let action = reserved ? "取消预约" : (account.authenticated ? "预约" : "本机预约")
         return Button {
+            guard Date().timeIntervalSince(stripDragEndedAt) > 0.3 else { return }
             error = nil
             guard let work = choice.work else {
                 // Anchor season: browse back to it instantly, no reload, no playback change.

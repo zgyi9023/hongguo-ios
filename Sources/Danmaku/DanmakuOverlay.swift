@@ -10,6 +10,7 @@ struct DanmakuOverlay: UIViewRepresentable {
     let player: AVPlayer?
     let settings: DanmakuSettings
     let bandHeight: CGFloat
+    var videoHeight: CGFloat = 0
 
     final class Coordinator {
         var loader: DanmakuLoader?
@@ -31,7 +32,7 @@ struct DanmakuOverlay: UIViewRepresentable {
 
     func updateUIView(_ view: DanmakuView, context: Context) {
         let coordinator = context.coordinator
-        view.configure(settings: settings, bandHeight: bandHeight)
+        view.configure(settings: settings, bandHeight: bandHeight, videoHeight: videoHeight)
         let durationMs = Int64(durationSeconds * 1000)
         let changedEpisode = coordinator.seriesID != seriesID || coordinator.episodeID != episodeID
         if changedEpisode {

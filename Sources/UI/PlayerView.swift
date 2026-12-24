@@ -33,6 +33,7 @@ struct PlayerScreen: View {
     @State private var sliding = false
     @State private var slideTarget: Int?
     @State private var slideCompletionTask: Task<Void, Never>?
+    @State private var slideGeneration = 0
     /// 清屏: only the picture remains until a tap brings the controls back.
     @State private var cleanScreen = false
     /// 竖屏沉浸: hides top status bar in portrait (pinch-out to enter, pinch-in to exit); stays active across episode swipes.
@@ -53,6 +54,24 @@ struct PlayerScreen: View {
     @State private var openLevel: PlayerLevelControl?
     @State private var touchingLevel: PlayerLevelControl?
     @State private var initialFavorite: Bool?
+    // Desktop (Mac Catalyst) player chrome state.
+    @State private var desktopBelowOpen = ProcessInfo.processInfo.environment["HONGSANFANG_DEBUG_ACTION"] != "desktop-collapsed"
+    @State private var desktopFullScreen = false
+    @State private var desktopTab: DesktopTab = .episodes
+    @State private var desktopControlsVisible = true
+    @State private var desktopHideTask: Task<Void, Never>?
+    @State private var desktopVolume: Double = 1
+    @State private var desktopMuted = false
+    @State private var desktopLastVolume: Double = 1
+    @State private var desktopPopup: DesktopPopup? =
+        ProcessInfo.processInfo.environment["HONGSANFANG_DEBUG_ACTION"] == "desktop-quality" ? .quality : nil
+    enum DesktopTab: String, CaseIterable { case episodes = "选集", danmaku = "弹幕", comments = "评论" }
+    @AppStorage("desktopMouseGestures") private var desktopMouseGestures = true
+    @State private var desktopPanMode = 0 // 0 undecided, 1 seek, 2 episode
+    @State private var desktopSeekFraction: CGFloat = 0
+    @State private var desktopEpisodeHint: String?
+    @State private var desktopPanEpisodeDirection = 0
+    enum DesktopPopup { case speed, quality }
     private var touchLocked: Bool { orientationBeforeTouchLock != nil }
     /// Holding for 2× hides the same elements, for as long as the hold lasts.
     private var chromeHidden: Bool { touchLocked || cleanScreen || session.holding }
@@ -88,34 +107,12 @@ struct PlayerScreen: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            let layout = EpisodeCommentsLayout(in: geometry, visible: commentsVisible)
-            playbackStage(in: geometry)
-                .frame(width: layout.stage.width, height: layout.stage.height)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .overlay(alignment: .bottomTrailing) {
-                    if commentsVisible {
-                        commentsPanel(side: layout.side)
-                            .frame(width: layout.drawer.width, height: layout.drawer.height)
-                            .transition(layout.transition)
-                    }
-                }
-                .background {
-                    // Keep the same layer centered in the area left by the drawer and keyboard.
-                    GeometryReader { full in
-                        let beside = commentsVisible && layout.side
-                        let videoHeight = commentsVisible
-                            ? min(full.size.height, layout.stage.height + geometry.safeAreaInsets.top) : full.size.height
-                        pages(height: videoHeight)
-                            .frame(width: beside ? layout.stage.width : full.size.width)
-                            .padding(.leading, beside ? geometry.safeAreaInsets.leading : 0)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                            .onAppear { updatePlaybackBounds(full.size) }
-                            .onChange(of: full.size, perform: updatePlaybackBounds)
-                    }.background(.black).ignoresSafeArea().allowsHitTesting(false)
-                }
-                .onAppear { playerInsets = geometry.safeAreaInsets }
-                .onChange(of: geometry.safeAreaInsets) { insets in playerInsets = insets }
+        Group {
+            #if targetEnvironment(macCatalyst)
+            desktopBody
+            #else
+            phoneBody
+            #endif
         }
         .allowsHitTesting(!speedsVisible)
         .accessibilityHidden(speedsVisible)
@@ -232,6 +229,38 @@ struct PlayerScreen: View {
             .onChange(of: session.isPlaying) { playing in
                 if !playing, !session.buffering, !session.preparing, session.rendered, !dragging, !sliding { cleanScreen = false }
             }
+    }
+
+    private var phoneBody: some View {
+        GeometryReader { geometry in
+            let layout = EpisodeCommentsLayout(in: geometry, visible: commentsVisible)
+            playbackStage(in: geometry)
+                .frame(width: layout.stage.width, height: layout.stage.height)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .overlay(alignment: .bottomTrailing) {
+                    if commentsVisible {
+                        commentsPanel(side: layout.side)
+                            .frame(width: layout.drawer.width, height: layout.drawer.height)
+                            .transition(layout.transition)
+                    }
+                }
+                .background {
+                    // Keep the same layer centered in the area left by the drawer and keyboard.
+                    GeometryReader { full in
+                        let beside = commentsVisible && layout.side
+                        let videoHeight = commentsVisible
+                            ? min(full.size.height, layout.stage.height + geometry.safeAreaInsets.top) : full.size.height
+                        pages(height: videoHeight)
+                            .frame(width: beside ? layout.stage.width : full.size.width)
+                            .padding(.leading, beside ? geometry.safeAreaInsets.leading : 0)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .onAppear { updatePlaybackBounds(full.size) }
+                            .onChange(of: full.size, perform: updatePlaybackBounds)
+                    }.background(.black).ignoresSafeArea().allowsHitTesting(false)
+                }
+                .onAppear { playerInsets = geometry.safeAreaInsets }
+                .onChange(of: geometry.safeAreaInsets) { insets in playerInsets = insets }
+        }
     }
 
     private func playbackStage(in geometry: GeometryProxy) -> some View {
@@ -638,21 +667,36 @@ struct PlayerScreen: View {
             // 弹幕在画面之上、手势层之下：开关和设置都不影响单击、双击与长按手势。
             // 带子从顶部开始（竖屏让出顶栏和底部控制，横屏保留窄顶距），底部信息区不受影响。
             if model.danmaku.enabled, !surface.pipActive, session.duration > 0 {
-                let headerPad: CGFloat = landscape ? 5 : max(80, playerInsets.top + 48)
-                let footerPad: CGFloat = landscape || commentsVisible ? 0 : max(116, playerInsets.bottom + 98)
-                let usableHeight = max(0, height - headerPad - footerPad)
-                let band = usableHeight * CGFloat(DanmakuPrefs.coverageFraction(model.danmaku.coverage))
-                let slack = CGFloat(18 * DanmakuPrefs.fontScale(model.danmaku.font)) * 0.8
-                if band > 0 {
-                    DanmakuOverlay(seriesID: session.detail.drama.id, episodeID: session.episode.id,
-                        durationSeconds: session.duration, player: session.player,
-                        settings: model.danmaku, bandHeight: band)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: min(band + slack, usableHeight))
-                        .padding(.top, headerPad)
-                        .frame(maxHeight: .infinity, alignment: .top)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
+                GeometryReader { stage in
+                    // Clip danmaku to the picture itself: on a wide desktop window the
+                    // portrait video is centered, and text over the black bars read as noise.
+                    let aspect = session.videoSize.width > 0 && session.videoSize.height > 0
+                        ? session.videoSize.width / session.videoSize.height : 0
+                    let pictureWidth = effectiveAspectMode == .fit && aspect > 0
+                        ? min(stage.size.width, height * aspect) : stage.size.width
+                    let pictureHeight = effectiveAspectMode == .fit && aspect > 0
+                        ? min(height, stage.size.width / aspect) : height
+                    let headerPad: CGFloat = landscape ? 5 : max(80, playerInsets.top + 48)
+                    let footerPad: CGFloat = landscape || commentsVisible ? 0 : max(116, playerInsets.bottom + 98)
+                    let usableHeight = max(0, pictureHeight - headerPad - footerPad)
+                    let area = DanmakuPrefs.area(model.danmaku.area)
+                    let band = area == DanmakuPrefs.areaFull
+                        ? usableHeight
+                        : usableHeight * CGFloat(DanmakuPrefs.coverageFraction(model.danmaku.coverage))
+                    let slack = CGFloat(24 * DanmakuPrefs.fontScale(model.danmaku.font)) * 0.8
+                    if band > 0 {
+                        DanmakuOverlay(seriesID: session.detail.drama.id, episodeID: session.episode.id,
+                            durationSeconds: session.duration, player: session.player,
+                            settings: model.danmaku, bandHeight: band, videoHeight: pictureHeight)
+                            .frame(width: pictureWidth)
+                            .frame(height: min(band + slack, usableHeight))
+                            .padding(.top, area == DanmakuPrefs.areaBottom ? 0 : headerPad)
+                            .padding(.bottom, area == DanmakuPrefs.areaBottom ? footerPad : 0)
+                            .frame(width: stage.size.width, height: height,
+                                   alignment: area == DanmakuPrefs.areaBottom ? .bottom : .top)
+                            .allowsHitTesting(false)
+                            .transition(.opacity)
+                    }
                 }
             }
             // Fade the picture in once its first frame is on screen; keep the last frame visible during seamless transitions.
@@ -666,7 +710,23 @@ struct PlayerScreen: View {
     }
 
     private func neighbourPage(_ index: Int) -> some View {
+        #if targetEnvironment(macCatalyst)
+        // The incoming episode slides in as its cover; the first frame replaces it
+        // in place, so only one video ever decodes during the animation.
+        ZStack {
+            Color.black
+            if let url = URL(string: session.detail.drama.coverURL), !session.detail.drama.coverURL.isEmpty {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFit()
+                    }
+                }
+            }
+            EpisodePlaceholder(number: session.detail.episodes[index].index, title: session.detail.drama.title)
+        }
+        #else
         ZStack { Color.black; EpisodePlaceholder(number: session.detail.episodes[index].index, title: session.detail.drama.title) }
+        #endif
     }
 
     private func dragChanged(_ translation: CGFloat, _ inLandscape: Bool) {
@@ -702,11 +762,34 @@ struct PlayerScreen: View {
 
     /// Programmatic changes slide in portrait and switch in place in landscape, comments, and PiP.
     private func slide(to target: Int) {
-        guard !sliding, !dragging, target != session.index, session.detail.episodes.indices.contains(target) else { return }
+        guard !dragging, target != session.index, session.detail.episodes.indices.contains(target) else { return }
+        #if targetEnvironment(macCatalyst)
+        // Desktop episode switch slides the picture (next: up, previous: down; grid
+        // jumps follow the same direction rule). Rapid switches interrupt the running
+        // animation and land on the last target instead of queueing.
+        if reduceMotion || surface.pipActive {
+            slideGeneration += 1
+            slideCompletionTask?.cancel()
+            sliding = false; slideTarget = nil; dragOffset = 0
+            session.load(index: target, startAt: 0)
+            return
+        }
+        if sliding {
+            slideGeneration += 1
+            slideCompletionTask?.cancel()
+            finishSlide(to: target)
+            return
+        }
+        session.holdForGesture()
+        commitSlide(to: target)
+        return
+        #else
+        guard !sliding else { return }
         // Keep playback in the same region while comments are open or the video is in full screen or PiP.
         if landscape || surface.pipActive || commentsVisible { session.load(index: target, startAt: 0); return }
         session.holdForGesture()
         commitSlide(to: target)
+        #endif
     }
 
     private func commitSlide(to target: Int) {
@@ -715,8 +798,11 @@ struct PlayerScreen: View {
         let animation = Animation.easeInOut(duration: duration)
         sliding = true
         slideTarget = target
+        slideGeneration += 1
+        let generation = slideGeneration
         if #available(iOS 17, *) {
             withAnimation(animation) { dragOffset = destination } completion: {
+                guard generation == slideGeneration else { return }
                 finishSlide(to: target)
             }
         } else {
@@ -724,7 +810,7 @@ struct PlayerScreen: View {
             // The animation completion overload starts with iOS 17. Keep the same slide duration on iOS 16.
             slideCompletionTask = Task { @MainActor in
                 try? await Task.sleep(for: .seconds(duration))
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, generation == slideGeneration else { return }
                 slideCompletionTask = nil
                 finishSlide(to: target)
             }
@@ -933,7 +1019,14 @@ struct PlayerScreen: View {
     }
 
     private func errorPanel(_ message: String) -> some View {
-        VStack(spacing: 16) { Image(systemName: "exclamationmark.circle").font(.largeTitle); Text(message).font(.subheadline).multilineTextAlignment(.center).lineLimit(5); HStack(spacing: 15) { Button("重试", action: session.retry).buttonStyle(.borderedProminent).tint(Color(hex: 0xC94426)); Button("选择其他集") { activeSheet = .episodes }.buttonStyle(.bordered) } }.padding(25).background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 20))
+        VStack(spacing: 16) { Image(systemName: "exclamationmark.circle").font(.largeTitle); Text(message).font(.subheadline).multilineTextAlignment(.center).lineLimit(5); HStack(spacing: 15) { Button("重试", action: session.retry).buttonStyle(.borderedProminent).tint(Color(hex: 0xC94426)); Button("选择其他集") {
+                #if targetEnvironment(macCatalyst)
+                desktopTab = .episodes
+                withAnimation(.easeInOut(duration: 0.2)) { desktopBelowOpen = true }
+                #else
+                activeSheet = .episodes
+                #endif
+            }.buttonStyle(.bordered) } }.padding(25).background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 20))
     }
 
     private var portraitBottomBar: some View {
@@ -1625,3 +1718,749 @@ private extension View {
             .overlay(Capsule().stroke(Color.white.opacity(0.19), lineWidth: 1))
     }
 }
+
+// MARK: - Desktop player (Mac Catalyst)
+//
+// Phase 1 of the desktop rework: the stage is a desktop video area (picture centered,
+// danmaku clipped to the picture), a fixed right panel hosts 选集/弹幕/评论 tabs, and a
+// bottom control bar carries seek/volume/speed/quality/fullscreen. Phone layout above is
+// untouched; this whole section only renders under Mac Catalyst.
+
+#if targetEnvironment(macCatalyst)
+extension PlayerScreen {
+    var desktopBody: some View {
+        GeometryReader { geometry in
+            // Video centered on top, season/episode picker below it (user layout):
+            // expanding the drawer shrinks the stage instead of covering the picture,
+            // so danmaku and controls are never hidden behind the grid.
+            VStack(spacing: 0) {
+                desktopStage
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if !desktopFullScreen {
+                    if desktopBelowOpen {
+                        desktopBelowPanel
+                            .frame(height: 320)
+                            .transition(.move(edge: .bottom))
+                    } else {
+                        desktopBelowBar
+                    }
+                }
+            }
+            .background(Color.black)
+            .onAppear { updatePlaybackBounds(geometry.size); syncDesktopVolume() }
+            .onChange(of: geometry.size) { size in updatePlaybackBounds(size) }
+        }
+        .foregroundStyle(.white)
+    }
+
+    private var desktopBelowBar: some View {
+        HStack(spacing: 10) {
+            Text(session.detail.drama.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+            Text("第 \(visibleEpisode.index) 集 / \(session.detail.episodeCountLabel())")
+                .font(.caption).foregroundStyle(.white.opacity(0.6))
+            Spacer()
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { desktopBelowOpen = true }
+            } label: {
+                Label("选集", systemImage: "chevron.up").font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 12).frame(height: 32).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("展开选集")
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 44)
+        .background(Color(hex: 0x171719))
+        .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.10)).frame(height: 1) }
+    }
+
+    private var desktopChromeVisible: Bool {
+        desktopControlsVisible || !session.isPlaying || session.scrubbing || desktopPopup != nil
+            || session.error != nil
+    }
+
+    private var desktopStage: some View {
+        GeometryReader { stage in
+            ZStack {
+                pages(height: stage.size.height)
+                    .frame(width: stage.size.width, height: stage.size.height)
+                    .clipped()
+                DesktopInteractionView(
+                    gesturesEnabled: desktopMouseGestures,
+                    onSingleTap: { session.toggle() },
+                    onDoubleTap: { toggleDesktopFullScreen() },
+                    onScrollEpisode: { direction in
+                        showDesktopControls()
+                        if direction > 0 { session.next() } else { session.previous() }
+                    },
+                    onHoldBegan: { session.beginHold() },
+                    onHoldEnded: { session.endHold() },
+                    onPanChanged: { dx, dy, width in desktopPanChanged(dx: dx, dy: dy, width: width) },
+                    onPanEnded: { desktopPanEnded(cancelled: false) },
+                    onPanCancelled: { desktopPanEnded(cancelled: true) },
+                    onKey: { key in handleDesktopKey(key) }
+                )
+                desktopCenterState
+                VStack(spacing: 0) {
+                    desktopTopBar
+                    Spacer(minLength: 0)
+                    desktopControlBar
+                }
+                .opacity(desktopChromeVisible ? 1 : 0)
+                .allowsHitTesting(desktopChromeVisible)
+                .animation(.easeOut(duration: 0.18), value: desktopChromeVisible)
+                if let popup = desktopPopup {
+                    desktopPopupView(popup)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 92)
+                }
+            }
+            .onAppear { pageHeight = max(stage.size.height, 1) }
+            .onChange(of: stage.size.height) { height in pageHeight = max(height, 1) }
+            .onContinuousHover { phase in
+                switch phase {
+                case .active: showDesktopControls()
+                case .ended:
+                    if session.isPlaying, desktopPopup == nil,
+                       ProcessInfo.processInfo.environment["HONGSANFANG_DEBUG_SNAPSHOT"] == nil {
+                        desktopControlsVisible = false
+                    }
+                }
+            }
+        }
+        .background(Color.black)
+    }
+
+    @ViewBuilder private var desktopCenterState: some View {
+        if let error = session.error {
+            errorPanel(error)
+        } else if session.preparing {
+            if showsLoading { preparationPanel.allowsHitTesting(false) }
+        } else if session.buffering || (!session.rendered && session.player != nil) {
+            if showsLoading { ProgressView().tint(.white).scaleEffect(1.4).allowsHitTesting(false) }
+        } else if !session.isPlaying && session.player != nil && session.rendered {
+            Button(action: session.toggle) {
+                RoundedPlayIcon(size: 64).frame(width: 84, height: 84).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityLabel("继续播放")
+        }
+        if let notice = session.qualityNotice {
+            Text(notice).font(.caption.weight(.semibold)).foregroundStyle(.white)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(.black.opacity(0.68), in: Capsule())
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).padding(.top, 56)
+                .allowsHitTesting(false)
+        }
+        if let end = session.endMessage {
+            Text(end).font(.caption).foregroundStyle(.white.opacity(0.85))
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(.black.opacity(0.68), in: Capsule())
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 104)
+                .allowsHitTesting(false)
+        }
+        if session.holding {
+            HoldSpeedBadge(speed: session.holdSpeed)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).padding(.top, 56)
+                .allowsHitTesting(false)
+        } else if let start = seekDragStart, session.duration > 0 {
+            SeekDragBadge(target: session.previewPosition, duration: session.duration,
+                          delta: session.previewPosition - start)
+                .allowsHitTesting(false)
+        } else if let hint = desktopEpisodeHint {
+            Text(hint).font(.headline.weight(.semibold)).foregroundStyle(.white)
+                .padding(.horizontal, 18).padding(.vertical, 10)
+                .background(.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 12))
+                .allowsHitTesting(false)
+        }
+    }
+
+    // Mouse pan on the picture: horizontal drag previews a seek (committed on release,
+    // same path as the phone drag), vertical drag arms one episode switch on release.
+    private func desktopPanChanged(dx: CGFloat, dy: CGFloat, width: CGFloat) {
+        if desktopPanMode == 0 {
+            guard max(abs(dx), abs(dy)) > 12 else { return }
+            desktopPanMode = abs(dx) >= abs(dy) ? 1 : 2
+            session.endHold()
+        }
+        if desktopPanMode == 1 {
+            desktopSeekFraction = dx / max(width, 1)
+            seekDragAbandoned = false
+            seekDragChanged(desktopSeekFraction)
+        } else {
+            desktopPanEpisodeDirection = dy < -50 ? 1 : (dy > 50 ? -1 : 0)
+            desktopEpisodeHint = desktopPanEpisodeDirection > 0 ? "下一集"
+                : (desktopPanEpisodeDirection < 0 ? "上一集" : nil)
+        }
+    }
+
+    private func desktopPanEnded(cancelled: Bool) {
+        defer {
+            desktopPanMode = 0
+            desktopEpisodeHint = nil
+            desktopPanEpisodeDirection = 0
+        }
+        if desktopPanMode == 1 {
+            if cancelled { seekDragCancelled() } else { seekDragEnded(desktopSeekFraction) }
+        } else if desktopPanMode == 2, !cancelled, desktopPanEpisodeDirection != 0 {
+            if desktopPanEpisodeDirection > 0 { session.next() } else { session.previous() }
+        }
+    }
+
+    private var desktopTopBar: some View {
+        HStack(spacing: 10) {
+            desktopIconButton("chevron.left", label: "关闭播放器") { session.stop(); dismiss() }
+            Button(action: openDetail) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.detail.drama.title).font(.headline).lineLimit(1)
+                    Text("第 \(visibleEpisode.index) 集 / \(session.detail.episodeCountLabel())")
+                        .font(.caption).foregroundStyle(.white.opacity(0.7))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(session.detail.drama.title)，第 \(visibleEpisode.index) 集")
+            Spacer(minLength: 0)
+            let favorited = model.isFavorite(session.detail.drama)
+            desktopIconButton(favorited ? "star.fill" : "star", label: favorited ? "取消收藏" : "收藏") {
+                model.toggleFavorite(session.detail.drama)
+            }
+            if surface.pipPossible {
+                desktopIconButton(surface.pipActive ? "pip.exit" : "pip.enter", label: "小窗播放") {
+                    if surface.pipActive { surface.stopPictureInPicture() } else { surface.startPictureInPicture() }
+                }
+            }
+            desktopIconButton("ellipsis", label: "更多设置") {
+                moreSubview = .main
+                activeSheet = .more
+            }
+            if !desktopBelowOpen {
+                desktopIconButton("rectangle.bottomthird.inset.filled", label: "展开选集") {
+                    withAnimation(.easeInOut(duration: 0.2)) { desktopBelowOpen = true }
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom))
+    }
+
+    private var desktopControlBar: some View {
+        VStack(spacing: 2) {
+            DesktopSeekBar(session: session)
+                .frame(height: 26)
+                .padding(.horizontal, 14)
+            HStack(spacing: 4) {
+                desktopIconButton("backward.end.fill", label: "上一集", disabled: session.index == 0) { session.previous() }
+                desktopIconButton(session.isPlaying ? "pause.fill" : "play.fill",
+                                  label: session.isPlaying ? "暂停" : "播放",
+                                  disabled: session.player == nil) { session.toggle() }
+                desktopIconButton("forward.end.fill", label: "下一集",
+                                  disabled: session.index + 1 >= session.detail.episodes.count) { session.next() }
+                Text("\(timeLabel(session.scrubbing ? session.previewPosition : session.position)) / \(timeLabel(session.duration))")
+                    .font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.85))
+                    .padding(.horizontal, 6)
+                desktopIconButton(desktopMuted || desktopVolume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                                  label: desktopMuted ? "取消静音" : "静音") { toggleDesktopMute() }
+                Slider(value: Binding(get: { desktopMuted ? 0 : desktopVolume },
+                                      set: { setDesktopVolume($0) }), in: 0...1)
+                    .frame(width: 84)
+                    .tint(.white)
+                    .accessibilityLabel("音量")
+                Spacer(minLength: 0)
+                Button {
+                    var next = model.danmaku
+                    next.enabled.toggle()
+                    session.app.setDanmaku(next)
+                } label: {
+                    DanmakuGlyph(enabled: model.danmaku.enabled,
+                                 tint: model.danmaku.enabled ? Color(hex: 0xF08058) : .white.opacity(0.75))
+                        .frame(width: 34, height: 36).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(model.danmaku.enabled ? "关闭弹幕" : "开启弹幕")
+                desktopTextButton(PlaybackSpeed.label(model.speed), label: "播放倍速") {
+                    desktopPopup = desktopPopup == .speed ? nil : .speed
+                }
+                desktopTextButton(session.qualityLabel, label: "清晰度") {
+                    desktopPopup = desktopPopup == .quality ? nil : .quality
+                }
+                desktopIconButton("rectangle.bottomthird.inset.filled",
+                                  label: desktopBelowOpen ? "折叠选集" : "展开选集") {
+                    withAnimation(.easeInOut(duration: 0.2)) { desktopBelowOpen.toggle() }
+                }
+                desktopIconButton("arrow.up.left.and.arrow.down.right", label: "全屏") {
+                    toggleDesktopFullScreen()
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 6)
+        }
+        .background(LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom))
+    }
+
+    private func desktopPopupView(_ popup: DesktopPopup) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            switch popup {
+            case .speed:
+                ForEach(PlaybackSpeed.presets, id: \.self) { speed in
+                    desktopPopupRow(PlaybackSpeed.label(speed), selected: model.speed == speed) {
+                        session.setSpeed(speed)
+                        desktopPopup = nil
+                    }
+                }
+            case .quality:
+                if session.offlineOnly {
+                    Text("离线播放使用已下载的清晰度").font(.caption).foregroundStyle(.white.opacity(0.7))
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                } else {
+                    ForEach(PlaybackQuality.options, id: \.self) { quality in
+                        let label = quality.isEmpty && PlaybackQuality.pixels(of: session.actualDefinition) > 0
+                            ? "自动 · \(PlaybackQuality.pixels(of: session.actualDefinition))p"
+                            : PlaybackQuality.label(quality)
+                        desktopPopupRow(label, selected: model.playbackQuality == quality) {
+                            session.setQuality(quality)
+                            desktopPopup = nil
+                        }
+                    }
+                }
+            }
+        }
+        .padding(6)
+        .frame(width: 190)
+        .background(Color(hex: 0x1C1E22).opacity(0.96), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.12), lineWidth: 1))
+        .shadow(color: .black.opacity(0.5), radius: 16, y: 6)
+    }
+
+    private func desktopPopupRow(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark").font(.caption.weight(.bold))
+                    .foregroundStyle(Color(hex: 0xF08058)).opacity(selected ? 1 : 0)
+                Text(title).font(.subheadline)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(selected ? .white : .white.opacity(0.8))
+            .padding(.horizontal, 10).frame(height: 34)
+            .background(selected ? .white.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var desktopBelowPanel: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                ForEach(DesktopTab.allCases, id: \.self) { tab in
+                    Button {
+                        desktopTab = tab
+                    } label: {
+                        Text(tab.rawValue)
+                            .font(.subheadline.weight(desktopTab == tab ? .semibold : .regular))
+                            .foregroundStyle(desktopTab == tab ? .white : .white.opacity(0.55))
+                            .padding(.horizontal, 14).frame(height: 34)
+                            .background(desktopTab == tab ? .white.opacity(0.10) : .clear,
+                                        in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(desktopTab == tab ? .isSelected : [])
+                }
+                Spacer(minLength: 0)
+                desktopIconButton("chevron.down", label: "折叠选集") {
+                    withAnimation(.easeInOut(duration: 0.2)) { desktopBelowOpen = false }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            Divider().overlay(.white.opacity(0.10))
+            Group {
+                switch desktopTab {
+                case .episodes:
+                    VStack(spacing: 0) {
+                    EpisodeSelectionGrid(model: model, detail: session.detail, selected: session.index,
+                                         inPlayer: true, offlineOnly: session.offlineOnly,
+                                         selectSeasonEpisode: { detail, index in
+                        pendingSeason = SeasonPlayback(detail: detail, index: index, owner: account.playbackToken)
+                        startPendingSeason()
+                    }) { index in
+                        if index != session.index { session.go(to: index) }
+                        else if session.error != nil { session.retry() }
+                    }
+                    Divider().overlay(.white.opacity(0.10))
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("鼠标手势").font(.subheadline)
+                            Text("长按2倍速 · 左右拖进度 · 上下滑/滚轮切集")
+                                .font(.caption2).foregroundStyle(.white.opacity(0.5))
+                        }
+                        Spacer()
+                        Toggle("", isOn: $desktopMouseGestures).labelsHidden().tint(Color(hex: 0xF08058))
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    }
+                case .danmaku:
+                    DanmakuSettingsPanel(model: model)
+                        .background(Color(hex: 0x171719))
+                case .comments:
+                    EpisodeCommentsPanel(seriesID: session.detail.drama.id, episodeID: session.episode.id,
+                                         episodeNumber: session.episode.index, side: true,
+                                         onClose: { withAnimation(.easeInOut(duration: 0.2)) { desktopBelowOpen = false } })
+                        .id(session.episode.id)
+                        .environmentObject(model)
+                        .environmentObject(library)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(Color(hex: 0x171719))
+        .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.10)).frame(height: 1) }
+    }
+
+    private func desktopIconButton(_ symbol: String, label: String, disabled: Bool = false,
+                                   action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 38, height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.35 : 1)
+        .accessibilityLabel(label)
+    }
+
+    private func desktopTextButton(_ title: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1)
+                .padding(.horizontal, 10).frame(height: 36).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityValue(title)
+    }
+
+    // MARK: Desktop interaction state
+
+    private func showDesktopControls() {
+        if !desktopControlsVisible { desktopControlsVisible = true }
+        desktopHideTask?.cancel()
+        guard ProcessInfo.processInfo.environment["HONGSANFANG_DEBUG_SNAPSHOT"] == nil else { return }
+        desktopHideTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3.5))
+            if !Task.isCancelled, session.isPlaying, !session.scrubbing, desktopPopup == nil {
+                desktopControlsVisible = false
+            }
+        }
+    }
+
+    private func syncDesktopVolume() {
+        if let player = session.player {
+            desktopVolume = Double(player.volume)
+            desktopMuted = player.isMuted
+        }
+    }
+
+    private func setDesktopVolume(_ value: Double) {
+        desktopVolume = min(max(value, 0), 1)
+        if desktopVolume > 0 { desktopMuted = false; desktopLastVolume = desktopVolume }
+        session.player?.volume = Float(desktopVolume)
+        session.player?.isMuted = desktopMuted
+    }
+
+    private func toggleDesktopMute() {
+        if desktopMuted {
+            desktopMuted = false
+            setDesktopVolume(desktopLastVolume > 0 ? desktopLastVolume : 0.6)
+        } else {
+            desktopLastVolume = desktopVolume
+            desktopMuted = true
+            session.player?.isMuted = true
+        }
+    }
+
+    private func handleDesktopKey(_ key: DesktopKey) {
+        showDesktopControls()
+        switch key {
+        case .space: session.toggle()
+        case .left: session.seekBy(-10)
+        case .right: session.seekBy(10)
+        case .up: session.previous()
+        case .down: session.next()
+        case .fullscreen: toggleDesktopFullScreen()
+        case .mute: toggleDesktopMute()
+        case .speedDown:
+            if let prev = PlaybackSpeed.presets.last(where: { $0 < model.speed - 0.001 }) { session.setSpeed(prev) }
+        case .speedUp:
+            if let next = PlaybackSpeed.presets.first(where: { $0 > model.speed + 0.001 }) { session.setSpeed(next) }
+        case .escape:
+            if desktopPopup != nil { desktopPopup = nil }
+            desktopFullScreen = false
+        }
+    }
+
+    /// Catalyst has no public fullscreen API; ask AppKit's NSWindow through the runtime.
+    /// No-ops quietly if the class or selector is unavailable.
+    private func toggleDesktopFullScreen() {
+        guard let appClass = NSClassFromString("NSApplication") as? NSObject.Type,
+              let app = appClass.perform(NSSelectorFromString("sharedApplication"))?.takeUnretainedValue() as? NSObject,
+              let window = app.perform(NSSelectorFromString("keyWindow"))?.takeUnretainedValue() as? NSObject,
+              window.responds(to: NSSelectorFromString("toggleFullScreen:")) else { return }
+        window.perform(NSSelectorFromString("toggleFullScreen:"), with: nil)
+        desktopFullScreen.toggle()
+    }
+}
+
+/// Desktop seek bar: drag to scrub (same session preview path as the phone slider),
+/// hover shows the target time.
+private struct DesktopSeekBar: View {
+    @ObservedObject var session: PlayerSession
+    @State private var hoverFraction: Double?
+
+    var body: some View {
+        GeometryReader { geo in
+            let duration = max(session.duration, 0)
+            let value = session.scrubbing ? session.previewPosition : session.position
+            let fraction = duration > 0 ? min(max(value / duration, 0), 1) : 0
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.25)).frame(height: 4)
+                Capsule().fill(Color(hex: 0xF08058)).frame(width: geo.size.width * fraction, height: 4)
+                Circle().fill(.white).frame(width: 12, height: 12)
+                    .offset(x: geo.size.width * fraction - 6)
+                    .opacity(hoverFraction != nil || session.scrubbing ? 1 : 0)
+                if let hoverFraction, duration > 0 {
+                    Text(timeLabel(duration * hoverFraction))
+                        .font(.caption2.monospacedDigit()).foregroundStyle(.white)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 6))
+                        .offset(x: min(max(geo.size.width * hoverFraction - 22, 0), max(geo.size.width - 44, 0)), y: -24)
+                }
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let location):
+                    hoverFraction = geo.size.width > 0 ? min(max(location.x / geo.size.width, 0), 1) : nil
+                case .ended:
+                    hoverFraction = nil
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { drag in
+                        guard duration > 0 else { return }
+                        if !session.scrubbing { session.setSeeking(true) }
+                        session.previewPosition = duration * min(max(drag.location.x / geo.size.width, 0), 1)
+                    }
+                    .onEnded { drag in
+                        guard duration > 0 else { return }
+                        session.previewPosition = duration * min(max(drag.location.x / geo.size.width, 0), 1)
+                        if session.scrubbing { session.setSeeking(false) }
+                    }
+            )
+            .accessibilityLabel("播放进度")
+            .accessibilityValue("\(timeLabel(value)) / \(timeLabel(duration))")
+        }
+    }
+}
+
+enum DesktopKey { case space, left, right, up, down, fullscreen, mute, speedDown, speedUp, escape }
+
+/// Mouse + keyboard capture for the desktop stage.
+/// - Single click: play/pause (waits out the double-click window, ~0.25s).
+/// - Double click: fullscreen.
+/// - Press and hold still ≥0.3s: 2× hold speed until release; the release does not
+///   also toggle pause.
+/// - Press and drag horizontally: seek preview, committed on release.
+/// - Press and drag vertically: 上滑下一集 / 下滑上一集, one episode per gesture, on release.
+/// - Scroll wheel: 下滚下一集 / 上滚上一集, accumulated with a cooldown so trackpad
+///   inertia cannot skip several episodes. Panel scrolling is untouched (separate view).
+/// Sits under the control bars so buttons and the seek bar keep their own events.
+private struct DesktopInteractionView: UIViewRepresentable {
+    let gesturesEnabled: Bool
+    let onSingleTap: () -> Void
+    let onDoubleTap: () -> Void
+    let onScrollEpisode: (Int) -> Void
+    let onHoldBegan: () -> Void
+    let onHoldEnded: () -> Void
+    let onPanChanged: (CGFloat, CGFloat, CGFloat) -> Void
+    let onPanEnded: () -> Void
+    let onPanCancelled: () -> Void
+    let onKey: (DesktopKey) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIView(context: Context) -> KeyCaptureView {
+        let view = KeyCaptureView()
+        view.backgroundColor = .clear
+        let coordinator = context.coordinator
+        let single = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.singleTapped))
+        let double = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.doubleTapped))
+        double.numberOfTapsRequired = 2
+        single.require(toFail: double)
+        view.addGestureRecognizer(single)
+        view.addGestureRecognizer(double)
+        let hold = UILongPressGestureRecognizer(target: coordinator, action: #selector(Coordinator.holdChanged(_:)))
+        hold.minimumPressDuration = 0.3
+        hold.allowableMovement = 10
+        hold.delegate = coordinator
+        view.addGestureRecognizer(hold)
+        coordinator.holdRecognizer = hold
+        let pan = UIPanGestureRecognizer(target: coordinator, action: #selector(Coordinator.panned(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = coordinator
+        view.addGestureRecognizer(pan)
+        coordinator.panRecognizer = pan
+        let scroll = UIPanGestureRecognizer(target: coordinator, action: #selector(Coordinator.scrolled(_:)))
+        scroll.allowedScrollTypesMask = .continuous
+        scroll.maximumNumberOfTouches = 0
+        view.addGestureRecognizer(scroll)
+        coordinator.scrollRecognizer = scroll
+        coordinator.applyEnabled(gesturesEnabled)
+        view.onKey = { [weak coordinator] key in coordinator?.parent.onKey(key) }
+        return view
+    }
+
+    func updateUIView(_ uiView: KeyCaptureView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.applyEnabled(gesturesEnabled)
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: DesktopInteractionView
+        weak var holdRecognizer: UILongPressGestureRecognizer?
+        weak var panRecognizer: UIPanGestureRecognizer?
+        weak var scrollRecognizer: UIPanGestureRecognizer?
+        private var holdActive = false
+        private var suppressTapUntil: TimeInterval = 0
+        private var scrollAccumulated: CGFloat = 0
+        private var lastScrollSwitchAt: TimeInterval = 0
+
+        init(parent: DesktopInteractionView) { self.parent = parent }
+
+        func applyEnabled(_ enabled: Bool) {
+            holdRecognizer?.isEnabled = enabled
+            panRecognizer?.isEnabled = enabled
+            scrollRecognizer?.isEnabled = enabled
+            if !enabled, holdActive {
+                holdActive = false
+                parent.onHoldEnded()
+            }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            // Hold and pan race: whichever the mouse does first wins; pan movement
+            // ends the hold in PlayerScreen, hold stillness never starts a pan.
+            (gestureRecognizer === holdRecognizer && other === panRecognizer)
+                || (gestureRecognizer === panRecognizer && other === holdRecognizer)
+        }
+
+        @objc func singleTapped() {
+            guard ProcessInfo.processInfo.systemUptime > suppressTapUntil else { return }
+            parent.onSingleTap()
+        }
+
+        @objc func doubleTapped() { parent.onDoubleTap() }
+
+        @objc func holdChanged(_ gesture: UILongPressGestureRecognizer) {
+            switch gesture.state {
+            case .began:
+                holdActive = true
+                suppressTapUntil = .infinity
+                parent.onHoldBegan()
+            case .ended, .cancelled, .failed:
+                if holdActive {
+                    holdActive = false
+                    parent.onHoldEnded()
+                }
+                suppressTapUntil = ProcessInfo.processInfo.systemUptime + 0.4
+            default:
+                break
+            }
+        }
+
+        @objc func panned(_ gesture: UIPanGestureRecognizer) {
+            let translation = gesture.translation(in: gesture.view)
+            let width = gesture.view?.bounds.width ?? 1
+            switch gesture.state {
+            case .changed:
+                if holdActive, max(abs(translation.x), abs(translation.y)) > 12 {
+                    holdActive = false
+                    parent.onHoldEnded()
+                    suppressTapUntil = ProcessInfo.processInfo.systemUptime + 0.4
+                }
+                parent.onPanChanged(translation.x, translation.y, width)
+            case .ended:
+                parent.onPanEnded()
+            case .cancelled, .failed:
+                parent.onPanCancelled()
+            default:
+                break
+            }
+        }
+
+        @objc func scrolled(_ gesture: UIPanGestureRecognizer) {
+            // Wheel/trackpad only (maximumNumberOfTouches = 0). Scrolling down moves
+            // the translation negative (like a finger swipe up): 下滚下一集.
+            let dy = gesture.translation(in: gesture.view).y
+            gesture.setTranslation(.zero, in: gesture.view)
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - lastScrollSwitchAt > 0.8 else {
+                scrollAccumulated = 0
+                return
+            }
+            scrollAccumulated += dy
+            if scrollAccumulated <= -40 {
+                scrollAccumulated = 0
+                lastScrollSwitchAt = now
+                parent.onScrollEpisode(1)
+            } else if scrollAccumulated >= 40 {
+                scrollAccumulated = 0
+                lastScrollSwitchAt = now
+                parent.onScrollEpisode(-1)
+            }
+        }
+    }
+
+    final class KeyCaptureView: UIView {
+        var onKey: ((DesktopKey) -> Void)?
+        override var canBecomeFirstResponder: Bool { true }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { becomeFirstResponder() }
+        }
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            super.touchesBegan(touches, with: event)
+            if !isFirstResponder { becomeFirstResponder() }
+        }
+        override var keyCommands: [UIKeyCommand]? {
+            [
+                UIKeyCommand(input: " ", modifierFlags: [], action: #selector(keySpace)),
+                UIKeyCommand(input: UIKeyCommand.inputLeftArrow, modifierFlags: [], action: #selector(keyLeft)),
+                UIKeyCommand(input: UIKeyCommand.inputRightArrow, modifierFlags: [], action: #selector(keyRight)),
+                UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(keyUp)),
+                UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(keyDown)),
+                UIKeyCommand(input: "f", modifierFlags: [], action: #selector(keyFullscreen)),
+                UIKeyCommand(input: "m", modifierFlags: [], action: #selector(keyMute)),
+                UIKeyCommand(input: "[", modifierFlags: [], action: #selector(keySpeedDown)),
+                UIKeyCommand(input: "]", modifierFlags: [], action: #selector(keySpeedUp)),
+                UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(keyEscape)),
+            ]
+        }
+        @objc private func keySpace() { onKey?(.space) }
+        @objc private func keyLeft() { onKey?(.left) }
+        @objc private func keyRight() { onKey?(.right) }
+        @objc private func keyUp() { onKey?(.up) }
+        @objc private func keyDown() { onKey?(.down) }
+        @objc private func keyFullscreen() { onKey?(.fullscreen) }
+        @objc private func keyMute() { onKey?(.mute) }
+        @objc private func keySpeedDown() { onKey?(.speedDown) }
+        @objc private func keySpeedUp() { onKey?(.speedUp) }
+        @objc private func keyEscape() { onKey?(.escape) }
+    }
+}
+#endif

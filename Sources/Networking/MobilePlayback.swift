@@ -79,7 +79,7 @@ extension DramaAPI {
     static func videoTabV5Query(_ identity: RegisteredIdentity, episodeID: String, single: Bool = false) throws -> [[String]] {
         guard ProtocolJSON.identifier(episodeID) != nil else { throw HGError.message("分集编号无效") }
         var values = deviceQuery(identity)
-        for (name, value) in [("video_id",episodeID),("video_id_type","0"),("device_level","1"),
+        for (name, value) in [("video_id",episodeID),("video_id_type","0"),("device_level",String(debugDeviceLevelOverride ?? 1)),
                               ("need_all_video_definition",single ? "true" : "1"),
                               ("need_mp4_align",single ? "false" : "0"),("use_os_player",single ? "false" : "0"),
                               ("video_platform","1024"),("source","0"),("from_video_id","")] { values[name] = value }
@@ -94,7 +94,7 @@ extension DramaAPI {
 
     static func multiModelPayload(episodeID: String, route: MultiModelRoute) throws -> [String: Any] {
         guard ProtocolJSON.identifier(episodeID) != nil else { throw HGError.message("分集编号无效") }
-        var options: [String: Any] = ["detail_page_version":0, "device_level":route == .preload ? 2 : 1, "disable_digg_stat":false,
+        var options: [String: Any] = ["detail_page_version":0, "device_level":debugDeviceLevelOverride ?? (route == .preload ? 2 : 1), "disable_digg_stat":false,
             "disable_video_relate_book":false, "need_all_video_definition":true, "need_mp4_align":false,
             "use_os_player":false, "use_server_dns":false, "video_platform":1024]
         let contentType = route == .preload ? "1004" : "1"
@@ -135,7 +135,7 @@ extension DramaAPI {
     static func singleV5Request(episodeID: String, identity: RegisteredIdentity, signer: ProtocolSigner,
                                 now: Int64) async throws -> (request: SignedProtocolRequest, body: Data) {
         guard ProtocolJSON.identifier(episodeID) != nil else { throw HGError.message("分集编号无效") }
-        let options: [String: Any] = ["detail_page_version":0, "device_level":1, "need_all_video_definition":true,
+        let options: [String: Any] = ["detail_page_version":0, "device_level":debugDeviceLevelOverride ?? 1, "need_all_video_definition":true,
             "need_mp4_align":false, "use_os_player":false, "use_server_dns":false, "video_platform":3]
         let body = try HGCrypto.gzip(ProtocolJSON.data(["biz_param":options, "video_id":episodeID]))
         let values = deviceQuery(identity)

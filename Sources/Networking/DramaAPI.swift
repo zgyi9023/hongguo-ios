@@ -10,6 +10,15 @@ final class ProtocolSessionDelegate: NSObject, URLSessionTaskDelegate {
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
 
+/// DEBUG-only device_level override for ladder/bitrate diagnosis; nil in release.
+var debugDeviceLevelOverride: Int? {
+    #if DEBUG
+    return ProcessInfo.processInfo.environment["HONGSANFANG_DEBUG_DEVICE_LEVEL"].flatMap(Int.init)
+    #else
+    return nil
+    #endif
+}
+
 actor DramaAPI {
     static let shared = DramaAPI(playbackIdentityFile: PlaybackIdentityStore.applicationFile)
     static let detailBatchSize = 20
@@ -390,7 +399,7 @@ actor DramaAPI {
         let requestedQuality = PlaybackQuality.normalize(quality)
         // device_level=3 makes the server ship some episodes' 360P–720P as undecodable bytevc2, leaving only
         // 1080P; level 1 serves normal episodes the same ladder (synchronized from hongguoTV 0.1.12).
-        let biz: [String: Any] = ["detail_page_version":0,"device_level":1,"disable_digg_stat":false,"need_all_video_definition":true,
+        let biz: [String: Any] = ["detail_page_version":0,"device_level":debugDeviceLevelOverride ?? 1,"disable_digg_stat":false,"need_all_video_definition":true,
             "need_mp4_align":false,"use_os_player":false,"use_server_dns":false,"video_platform":1024]
         let body = try ProtocolJSON.data(["biz_param":biz,"mixed_video_id_map":["1004":[episodeID]]])
         let publicEpisode: (@Sendable () async throws -> VideoTrack)? = seriesID.map { seriesID in
@@ -610,6 +619,21 @@ actor DramaAPI {
             throw ByteVC2Only()
         }
         let rows = compatible.filter { minimumPixels == 0 || $0.shortSide >= minimumPixels }
+        #if DEBUG
+        if let logPath = ProcessInfo.processInfo.environment["HONGSANFANG_DEBUG_TRACK_LOG"] {
+            let ladder = compatible.map { row -> String in
+                let meta = ProtocolJSON.dictionary(row.item["video_meta"])
+                let codec = firstText(row.item["codec_type"], meta["codec_type"])
+                let bitrate = firstText(row.item["bitrate"], row.item["vbitrate"], meta["bitrate"], row.item["size"], meta["size"])
+                return "codec=\(codec) quality=\(row.quality) shortSide=\(row.shortSide) qualityPx=\(row.qualityPixels) bitrate/size=\(bitrate)"
+            }.joined(separator: "\n")
+            let keys = compatible.first.map { $0.item.keys.sorted().joined(separator: ",") } ?? ""
+            let text = "wantPx=\(wantPx) hevcHW=\(hevcSupported) hasH264=\(hasH264) keys=\(keys)\n\(ladder)\n---\n"
+            if let handle = FileHandle(forWritingAtPath: logPath) {
+                handle.seekToEndOfFile(); handle.write(Data(text.utf8)); try? handle.close()
+            } else { try? text.write(toFile: logPath, atomically: true, encoding: .utf8) }
+        }
+        #endif
         var incomplete = false
         let seedText = ProtocolJSON.text(info["key_seed"]), seed = Self.base64(seedText)
         for row in rows {
@@ -1033,7 +1057,7 @@ actor DramaAPI {
 
     /// Every GetVideoModelRequest field is required; a missing one is answered with 100103 PARAM_INVALID.
     static func tabVideoQuery(episodeID: String) -> [[String]] {
-        [["video_id",episodeID],["video_id_type","0"],["device_level","1"],["need_all_video_definition","1"],["need_mp4_align","0"],
+        [["video_id",episodeID],["video_id_type","0"],["device_level",String(debugDeviceLevelOverride ?? 1)],["need_all_video_definition","1"],["need_mp4_align","0"],
          ["use_os_player","0"],["video_platform","1024"],["source","0"],["from_video_id",""]]
     }
 

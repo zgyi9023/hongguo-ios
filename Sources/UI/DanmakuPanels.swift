@@ -153,6 +153,15 @@ struct DanmakuSettingsPanel: View {
             DanmakuCoveragePicker(selected: settings.coverage, enabled: enabled) {
                 model.setDanmaku(settings.copy(coverage: $0))
             }
+            DanmakuInlineSegment(
+                label: "显示区域",
+                labels: DanmakuPrefs.areaLabels,
+                selected: settings.area,
+                enabled: enabled,
+                previewEffect: false
+            ) {
+                model.setDanmaku(settings.copy(area: $0))
+            }
 
             VStack(spacing: 6) {
                 DanmakuSliderRow(label: "字体大小", labels: DanmakuPrefs.fontLabels, selected: settings.font, enabled: enabled) {
@@ -612,10 +621,10 @@ private struct DanmakuInlineSegment: View {
 }
 
 private extension DanmakuSettings {
-    func copy(enabled: Bool? = nil, coverage: Int? = nil, font: Int? = nil, opacity: Int? = nil, effect: Int? = nil, speed: Int? = nil, density: Int? = nil, blockedWords: [String]? = nil) -> DanmakuSettings {
+    func copy(enabled: Bool? = nil, coverage: Int? = nil, font: Int? = nil, opacity: Int? = nil, effect: Int? = nil, speed: Int? = nil, density: Int? = nil, area: Int? = nil, blockedWords: [String]? = nil) -> DanmakuSettings {
         DanmakuSettings(enabled: enabled ?? self.enabled, coverage: coverage ?? self.coverage, font: font ?? self.font,
                         opacity: opacity ?? self.opacity, effect: effect ?? self.effect, speed: speed ?? self.speed,
-                        density: density ?? self.density, blockedWords: blockedWords ?? self.blockedWords)
+                        density: density ?? self.density, area: area ?? self.area, blockedWords: blockedWords ?? self.blockedWords)
     }
 }
 

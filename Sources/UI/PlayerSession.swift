@@ -91,6 +91,8 @@ final class PlayerSession: ObservableObject {
     @Published private(set) var qualityNotice: String?
     /// Kept separate from the online preference. An empty definition is still a downloaded item.
     @Published private(set) var downloadedDefinition: String?
+    /// Definition of the track actually selected for the current episode (e.g. "1080p").
+    @Published private(set) var actualDefinition: String = ""
     var downloadedQuality: String? {
         guard let downloadedDefinition else { return nil }
         let pixels = PlaybackQuality.pixels(of: downloadedDefinition)
@@ -98,7 +100,11 @@ final class PlayerSession: ObservableObject {
     }
     var qualityLabel: String {
         guard let quality = downloadedQuality else {
-            return offlineOnly ? "已下载" : PlaybackQuality.label(app.playbackQuality)
+            if offlineOnly { return "已下载" }
+            let requested = PlaybackQuality.label(app.playbackQuality)
+            let actualPx = PlaybackQuality.pixels(of: actualDefinition)
+            // Auto shows what it actually picked, so clarity is never a guess.
+            return requested == "自动" && actualPx > 0 ? "自动 · \(actualPx)p" : requested
         }
         return quality.isEmpty ? "已下载" : "已下载 \(quality)"
     }
@@ -368,6 +374,7 @@ final class PlayerSession: ObservableObject {
                     if let newURL, downloaded == nil { await MediaPreparer.shared.unpin(newURL) }
                     return
                 }
+                self.actualDefinition = actualDefinition
                 if let requested = checkQualityFallback,
                    let notice = PlaybackQuality.fallbackNotice(requested: requested, actualDefinition: actualDefinition) {
                     self.showQualityNotice(notice)
@@ -695,6 +702,14 @@ final class PlayerSession: ObservableObject {
         position = previewPosition
         saveProgress()
     }
+    /// Desktop/keyboard seek: commit through the same preview path as the slider.
+    func seek(to target: Double) {
+        guard player != nil, duration > 0, error == nil else { return }
+        if !scrubbing { setSeeking(true) }
+        previewPosition = min(max(0, target), max(0, duration - 0.5))
+        setSeeking(false)
+    }
+    func seekBy(_ delta: Double) { seek(to: (scrubbing ? previewPosition : position) + delta) }
     func next() { guard index + 1 < detail.episodes.count else { endMessage = "已到最后一集"; return }; go(to: index + 1) }
     func previous() { guard index > 0 else { endMessage = "已经是第一集"; return }; go(to: index - 1) }
     /// Manual buttons, swipe and the episode sheet switch through here, sliding like a user swipe when a screen is attached.

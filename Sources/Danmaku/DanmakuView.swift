@@ -35,6 +35,9 @@ final class DanmakuView: UIView {
     }
 
     private var settings = DanmakuSettings()
+    /// Base point size before the user's font档位 scale. On Mac it follows the video
+    /// height (clamped) instead of the phone's fixed 18pt, which read tiny on desktop.
+    private var baseFontSize: CGFloat = 18
     private var font = UIFont.systemFont(ofSize: 18 * DanmakuPrefs.fontScale(DanmakuPrefs.fontDefault))
     private var textAttributes: [NSAttributedString.Key: Any] = [:]
     private var badgeImages: [String: UIImage] = [:]
@@ -75,8 +78,14 @@ final class DanmakuView: UIView {
         if let emojiPackObserver { NotificationCenter.default.removeObserver(emojiPackObserver) }
     }
 
-    func configure(settings: DanmakuSettings, bandHeight: CGFloat) {
-        guard self.settings != settings || self.bandHeight != bandHeight else { return }
+    func configure(settings: DanmakuSettings, bandHeight: CGFloat, videoHeight: CGFloat = 0) {
+        #if targetEnvironment(macCatalyst)
+        let newBase = videoHeight > 0 ? min(max(videoHeight * 0.031, 19), 27) : baseFontSize
+        #else
+        let newBase: CGFloat = 18
+        #endif
+        guard self.settings != settings || self.bandHeight != bandHeight || abs(newBase - baseFontSize) > 0.5 else { return }
+        baseFontSize = newBase
         let previous = self.settings
         self.settings = settings
         self.bandHeight = bandHeight
@@ -90,6 +99,7 @@ final class DanmakuView: UIView {
             }
         }
         let styleChanged = previous.font != settings.font || previous.effect != settings.effect || previous.opacity != settings.opacity
+            || abs(font.pointSize - baseFontSize * DanmakuPrefs.fontScale(settings.font)) > 0.5
         if styleChanged { updateTextStyle() }
         if previous.blockedWords != settings.blockedWords && !settings.blockedWords.isEmpty {
             active.removeAll { DanmakuPrefs.isBlocked($0.rawText, words: settings.blockedWords) }
@@ -99,12 +109,19 @@ final class DanmakuView: UIView {
     }
 
     private func updateTextStyle() {
-        font = .systemFont(ofSize: 18 * DanmakuPrefs.fontScale(settings.font))
+        font = .systemFont(ofSize: baseFontSize * DanmakuPrefs.fontScale(settings.font))
         textAttributes = [.font: font, .foregroundColor: UIColor.white.withAlphaComponent(textOpacity)]
-        if settings.effect == DanmakuPrefs.effectShadow {
+        #if targetEnvironment(macCatalyst)
+        // Stroke alone leaves hollow white-on-white glyphs on bright scenes; the soft
+        // dark halo keeps the fill readable without a heavy outline.
+        let wantsShadow = settings.effect != DanmakuPrefs.effectWhite
+        #else
+        let wantsShadow = settings.effect == DanmakuPrefs.effectShadow
+        #endif
+        if wantsShadow {
             let shadow = NSShadow()
-            shadow.shadowColor = UIColor.black.withAlphaComponent(textOpacity)
-            shadow.shadowBlurRadius = font.pointSize / 6
+            shadow.shadowColor = UIColor.black.withAlphaComponent(min(1, textOpacity + 0.25))
+            shadow.shadowBlurRadius = font.pointSize / 5
             shadow.shadowOffset = .zero
             textAttributes[.shadow] = shadow
         }
@@ -226,8 +243,17 @@ final class DanmakuView: UIView {
         let result = NSMutableAttributedString()
         let iconSize = font.pointSize * 1.15
         let iconY = (font.capHeight - iconSize) / 2
+        #if targetEnvironment(macCatalyst)
+        // Thicker, darker outline: bright desktop scenes washed out the phone-weight stroke.
+        // strokeWidth is a percentage of font size: -5.5 ≈ 1.5pt outline at 27pt.
+        let strokeWidth = -5.5
+        let strokeAlpha = min(1, textOpacity + 0.3)
+        #else
+        let strokeWidth = -max(1, font.pointSize / 14)
+        let strokeAlpha = textOpacity
+        #endif
         let strokeAttrs: [NSAttributedString.Key: Any]? = settings.effect == DanmakuPrefs.effectStroke
-            ? [.strokeWidth: -max(1, font.pointSize / 14), .strokeColor: UIColor.black.withAlphaComponent(textOpacity)]
+            ? [.strokeWidth: strokeWidth, .strokeColor: UIColor.black.withAlphaComponent(strokeAlpha)]
             : nil
 
         for segment in segments {
