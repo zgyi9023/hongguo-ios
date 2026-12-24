@@ -41,6 +41,7 @@ struct RootView: View {
     #if DEBUG
     @State private var debugDetailDrama: Drama?
     @State private var debugGridDetail: DramaDetail?
+    @State private var debugBrowsingDetail: DramaDetail?
     #endif
 
     var body: some View {
@@ -72,7 +73,8 @@ struct RootView: View {
             if let detail = debugGridDetail {
                 NavigationStack {
                     EpisodeSelectionGrid(model: model, detail: detail, selected: 8, inPlayer: true,
-                                         selectSeason: { _ in }, select: { _ in })
+                                         initialBrowsing: debugBrowsingDetail,
+                                         selectSeasonEpisode: { _, _ in }, select: { _ in })
                         .navigationTitle(detail.episodeCountLabel("全部"))
                         .navigationBarTitleDisplayMode(.inline)
                 }
@@ -215,6 +217,21 @@ extension RootView {
                     // Render the in-player episode grid directly: Catalyst modal sheets do not
                     // appear in drawHierarchy snapshots, so presenting the sheet proves nothing here.
                     debugGridDetail = detail
+                    try? await Task.sleep(nanoseconds: 6_000_000_000)
+                }
+            }
+        } else if action == "season-browse" {
+            // Anchor on a multi-season series, browse another season in the grid:
+            // the grid must show the browsed season while the anchor stays put.
+            if let page = try? await DramaAPI.shared.search(query: "大乾毒士", offset: 0),
+               let candidate = page.dramas.first(where: { $0.title.contains("第十季") }) ?? page.dramas.first,
+               let anchor = try? await DramaAPI.shared.detail(drama: candidate) {
+                let works = (try? await DramaAPI.shared.related(id: anchor.drama.id)) ?? []
+                let choices = RelatedWorks.seasonChoices(currentID: anchor.drama.id, title: anchor.drama.title, works: works)
+                if let other = choices.compactMap(\.work).first(where: { !$0.upcoming }),
+                   let browsed = try? await DramaAPI.shared.detail(drama: other.drama) {
+                    debugBrowsingDetail = browsed
+                    debugGridDetail = anchor
                     try? await Task.sleep(nanoseconds: 6_000_000_000)
                 }
             }

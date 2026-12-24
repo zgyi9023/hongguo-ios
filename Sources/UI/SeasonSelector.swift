@@ -16,12 +16,17 @@ func loadRelatedWorks(for id: String, into works: Binding<[RelatedWork]>) async 
     }
 }
 
+/// Season buttons only browse: tapping a season loads it and hands the detail to `onBrowse`
+/// so the caller can swap its episode grid. Playback starts only when an episode is tapped.
+/// `detail` is the anchor (playing/current) season; `browsingID` is the season whose
+/// episodes are currently shown, which may differ from the anchor.
 struct SeasonSelector: View {
     let model: AppModel
     let detail: DramaDetail
+    let browsingID: String
     let works: [RelatedWork]
     let colors: ThemeColors
-    let onPlay: (DramaDetail) -> Void
+    let onBrowse: (DramaDetail) -> Void
 
     @ObservedObject private var account = AccountService.shared
     @ObservedObject private var localReservations = LocalReservations.shared
@@ -32,8 +37,11 @@ struct SeasonSelector: View {
     var body: some View {
         let choices = RelatedWorks.seasonChoices(currentID: detail.drama.id, title: detail.drama.title, works: works)
         if let current = choices.first(where: { $0.work == nil }) {
+            let browsing = choices.first { ($0.work?.id ?? detail.drama.id) == browsingID }
             VStack(alignment: .leading, spacing: 8) {
-                Text("共 \(choices.count) 季 · 当前第 \(current.number) 季")
+                Text(browsingID == detail.drama.id || browsing == nil
+                     ? "共 \(choices.count) 季 · 当前第 \(current.number) 季"
+                     : "共 \(choices.count) 季 · 当前第 \(current.number) 季 · 浏览第 \(browsing!.number) 季")
                     .font(.caption.weight(.medium)).foregroundStyle(colors.muted)
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -58,7 +66,7 @@ struct SeasonSelector: View {
                     guard !Task.isCancelled, owner == account.playbackToken, self.selected == selected,
                           loaded.drama.id == selected else { return }
                     guard !loaded.episodes.isEmpty else { error = "这一季暂时没有可播放的剧集"; return }
-                    onPlay(loaded)
+                    onBrowse(loaded)
                 } catch {
                     if !Task.isCancelled, owner == account.playbackToken { self.error = friendlyError(error) }
                 }
@@ -69,14 +77,20 @@ struct SeasonSelector: View {
 
     private func seasonButton(_ choice: SeasonChoice) -> some View {
         let current = choice.work == nil
+        let browsing = (choice.work?.id ?? detail.drama.id) == browsingID
         let upcoming = choice.work?.upcoming == true
         let reserved = choice.work.map { account.authenticated ? account.isReserved($0.id) : localReservations.contains($0.id) } ?? false
         let action = reserved ? "取消预约" : (account.authenticated ? "预约" : "本机预约")
         return Button {
-            guard let work = choice.work else { return }
             error = nil
+            guard let work = choice.work else {
+                // Anchor season: browse back to it instantly, no reload, no playback change.
+                selected = nil
+                if !browsing { onBrowse(detail) }
+                return
+            }
             if !work.upcoming {
-                selected = work.id
+                if !browsing { selected = work.id }
             } else if account.authenticated {
                 let owner = account.playbackToken
                 reservationChange = reserved ? .cancel(work.drama, owner: owner) : .reserve(work, owner: owner)
@@ -102,12 +116,18 @@ struct SeasonSelector: View {
             .lineLimit(1)
             .padding(.horizontal, 14).padding(.vertical, 4)
             .frame(minHeight: 44)
-            .background(current ? Color(hex: 0xC94426) : colors.surface, in: RoundedRectangle(cornerRadius: 12))
+            .background(current ? Color(hex: 0xC94426) : (browsing ? colors.soft : colors.surface),
+                        in: RoundedRectangle(cornerRadius: 12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(browsing && !current ? colors.accent : Color.clear, lineWidth: 1.5)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(current || selected != nil || (upcoming && account.authenticated && account.busy))
-        .accessibilityAddTraits(current ? .isSelected : [])
+        .disabled(upcoming && account.authenticated && account.busy)
+        .accessibilityAddTraits(browsing ? .isSelected : [])
+        .accessibilityLabel("第 \(choice.number) 季" + (current ? "，当前播放" : "") + (browsing && !current ? "，正在浏览" : ""))
         .accessibilityIdentifier("season.\(choice.number)")
     }
 }

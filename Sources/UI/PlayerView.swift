@@ -19,6 +19,7 @@ struct PlayerScreen: View {
     private enum PlayerSheet: Identifiable { case episodes, danmaku, more, detail; var id: Self { self } }
     @State private var activeSheet: PlayerSheet?
     @State private var pendingSeason: SeasonPlayback?
+    @State private var episodeSheetTitle: String?
     @State private var speedsVisible = false
     @State private var commentsVisible = false
     @State private var moreSubview: PlayerMoreSubview = .main
@@ -1040,21 +1041,21 @@ struct PlayerScreen: View {
               !session.offlineOnly, !surface.pipActive, !surface.pipStarting else { return }
         // Save this season against its own drama before looking up the new season's progress.
         session.stop()
-        model.play(pendingSeason.detail)
+        model.play(pendingSeason.detail, index: pendingSeason.index)
     }
 
     private var episodeSheet: some View {
         NavigationStack {
             EpisodeSelectionGrid(model: model, detail: session.detail, selected: session.index,
-                                 inPlayer: true, offlineOnly: session.offlineOnly, selectSeason: { detail in
-                pendingSeason = SeasonPlayback(detail: detail, owner: account.playbackToken)
+                                 inPlayer: true, offlineOnly: session.offlineOnly, selectSeasonEpisode: { detail, index in
+                pendingSeason = SeasonPlayback(detail: detail, index: index, owner: account.playbackToken)
                 activeSheet = nil
-            }) { index in
+            }, shownCountLabel: { episodeSheetTitle = $0 }) { index in
                 activeSheet = nil
                 if index != session.index { session.go(to: index) }
                 else if session.error != nil { session.retry() }
             }
-            .navigationTitle(session.detail.episodeCountLabel("全部"))
+            .navigationTitle(episodeSheetTitle ?? session.detail.episodeCountLabel("全部"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { activeSheet = nil } } }
         }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible).preferredColorScheme(.dark)
@@ -1126,6 +1127,7 @@ struct PlayerScreen: View {
 
 private struct SeasonPlayback {
     let detail: DramaDetail
+    let index: Int
     let owner: UUID
 }
 
@@ -1140,16 +1142,17 @@ struct LibraryEpisodeSheet: View {
     @State private var attempt = 0
     @State private var pendingIndex: Int?
     @State private var pendingSeason: SeasonPlayback?
+    @State private var sheetTitle: String?
 
     var body: some View {
         NavigationStack {
             Group {
                 if let detail {
                     let selected = model.visibleHistory.first { $0.id == drama.id }?.resumeIndex(in: detail.episodes) ?? 0
-                    EpisodeSelectionGrid(model: model, detail: detail, selected: selected, inPlayer: false, selectSeason: { season in
-                        pendingSeason = SeasonPlayback(detail: season, owner: account.playbackToken)
+                    EpisodeSelectionGrid(model: model, detail: detail, selected: selected, inPlayer: false, selectSeasonEpisode: { season, index in
+                        pendingSeason = SeasonPlayback(detail: season, index: index, owner: account.playbackToken)
                         dismiss()
-                    }) { index in
+                    }, shownCountLabel: { sheetTitle = $0 }) { index in
                         pendingIndex = index
                         dismiss()
                     }
@@ -1161,7 +1164,7 @@ struct LibraryEpisodeSheet: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .appBackground(model.appearance)
-            .navigationTitle(detail?.episodeCountLabel("全部") ?? "选集")
+            .navigationTitle(sheetTitle ?? detail?.episodeCountLabel("全部") ?? "选集")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
@@ -1184,7 +1187,7 @@ struct LibraryEpisodeSheet: View {
             // Wait for the sheet to close before the root presents its full-screen player.
             if let pendingSeason {
                 self.pendingSeason = nil
-                if account.playbackToken == pendingSeason.owner { model.playFromLibrary(pendingSeason.detail) }
+                if account.playbackToken == pendingSeason.owner { model.playFromLibrary(pendingSeason.detail, index: pendingSeason.index) }
                 return
             }
             guard let detail, let index = pendingIndex else { return }
@@ -1196,40 +1199,76 @@ struct LibraryEpisodeSheet: View {
 
 struct EpisodeSelectionGrid: View {
     @ObservedObject var model: AppModel
+    /// Anchor season: the one playing (player sheet) or opened from the library.
     let detail: DramaDetail
     let selected: Int
     let inPlayer: Bool
     var offlineOnly = false
-    let selectSeason: (DramaDetail) -> Void
+    /// Seeds the browsed season; used by DEBUG snapshot verification.
+    var initialBrowsing: DramaDetail? = nil
+    /// Play a specific episode of another season. Browsing seasons never calls this.
+    let selectSeasonEpisode: (DramaDetail, Int) -> Void
+    /// Shown season's count label, for the sheet navigation title.
+    var shownCountLabel: ((String) -> Void)? = nil
     let select: (Int) -> Void
     @ObservedObject private var account = AccountService.shared
     @State private var related: [RelatedWork] = []
+    /// Season whose episodes are shown; nil shows the anchor. Switching it never
+    /// interrupts playback or closes the sheet.
+    @State private var browsing: DramaDetail?
+
+    init(model: AppModel, detail: DramaDetail, selected: Int, inPlayer: Bool, offlineOnly: Bool = false,
+         initialBrowsing: DramaDetail? = nil,
+         selectSeasonEpisode: @escaping (DramaDetail, Int) -> Void,
+         shownCountLabel: ((String) -> Void)? = nil, select: @escaping (Int) -> Void) {
+        self.model = model
+        self.detail = detail
+        self.selected = selected
+        self.inPlayer = inPlayer
+        self.offlineOnly = offlineOnly
+        self.initialBrowsing = initialBrowsing
+        self.selectSeasonEpisode = selectSeasonEpisode
+        self.shownCountLabel = shownCountLabel
+        self.select = select
+        _browsing = State(initialValue: initialBrowsing)
+    }
 
     var body: some View {
         let colors = inPlayer ? AppTheme.immersive.colors(dark: true) : model.appearance
         let unselectedBackground = inPlayer ? Color.white.opacity(0.08) : colors.surface
-        let baseline = model.followingEntry(for: detail.drama.id)?.baseline
+        let shown = browsing ?? detail
+        let isAnchor = shown.drama.id == detail.drama.id
+        let baseline = model.followingEntry(for: shown.drama.id)?.baseline
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Text(detail.drama.title).font(.headline).foregroundStyle(colors.ink).lineLimit(2)
+                    Text(shown.drama.title).font(.headline).foregroundStyle(colors.ink).lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if detail.episodes.indices.contains(selected) {
+                    if isAnchor, detail.episodes.indices.contains(selected) {
                         Text("第 \(detail.episodes[selected].index) 集").font(.caption)
+                            .foregroundStyle(colors.muted).fixedSize()
+                    } else if !isAnchor {
+                        Text(shown.episodeCountLabel("全部")).font(.caption)
                             .foregroundStyle(colors.muted).fixedSize()
                     }
                 }
                 if !offlineOnly {
-                    SeasonSelector(model: model, detail: detail, works: related, colors: colors, onPlay: selectSeason)
-                        .id(detail.drama.id)
-                    FollowSeriesRow(model: model, detail: detail, colors: colors)
+                    SeasonSelector(model: model, detail: detail, browsingID: shown.drama.id,
+                                   works: related, colors: colors) { loaded in
+                        browsing = loaded.drama.id == detail.drama.id ? nil : loaded
+                    }
+                    .id(detail.drama.id)
+                    FollowSeriesRow(model: model, detail: shown, colors: colors)
+                        .id(shown.drama.id)
                         .id(account.historyOwner)
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 49), spacing: 10)], spacing: 12) {
-                    ForEach(Array(detail.episodes.enumerated()), id: \.element.id) { index, episode in
-                        let current = index == selected
-                        let watched = !current && (model.progress(for: detail.drama.id)?.isWatched(episode.index) ?? false)
-                        Button { select(index) } label: {
+                    ForEach(Array(shown.episodes.enumerated()), id: \.element.id) { index, episode in
+                        let current = isAnchor && index == selected
+                        let watched = !current && (model.progress(for: shown.drama.id)?.isWatched(episode.index) ?? false)
+                        Button {
+                            if isAnchor { select(index) } else { selectSeasonEpisode(shown, index) }
+                        } label: {
                             Text("\(episode.index)").font(.subheadline.weight(.semibold))
                                 .frame(maxWidth: .infinity).frame(height: 48)
                                 .foregroundStyle(current ? Color.white : colors.ink.opacity(watched ? 0.45 : 1))
@@ -1245,6 +1284,11 @@ struct EpisodeSelectionGrid: View {
         .background(inPlayer ? Color(hex: 0x171719) : colors.background)
         .task(id: detail.drama.id) {
             if !offlineOnly { await loadRelatedWorks(for: detail.drama.id, into: $related) }
+        }
+        .onChange(of: detail.drama.id) { _ in browsing = nil }
+        .onAppear { shownCountLabel?((browsing ?? detail).episodeCountLabel("全部")) }
+        .onChange(of: browsing?.drama.id) { _ in
+            shownCountLabel?((browsing ?? detail).episodeCountLabel("全部"))
         }
     }
 }

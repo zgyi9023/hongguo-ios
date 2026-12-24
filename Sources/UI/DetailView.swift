@@ -103,6 +103,9 @@ struct DetailView: View {
     @State private var selected = 0
     @State private var lastPlayback: LibraryEntry?
     @State private var reverseEpisodes = false
+    /// Season browsed in the episode picker; nil shows the page's own season.
+    /// Only the picker swaps — summary/cast/favorite stay with the page season.
+    @State private var browsingSeason: DramaDetail?
     @State private var showFullSummary = false
     @State private var related: [RelatedWork] = []
     @State private var reservationChange: ReservationChange?
@@ -141,6 +144,7 @@ struct DetailView: View {
             .task(id: drama.id) { await reviews.open(seriesID: drama.id) }
             .task(id: drama.id) {
                 reverseEpisodes = false
+                browsingSeason = nil
                 if lastPlayback?.id != drama.id { lastPlayback = nil }
                 await load()
             }
@@ -181,10 +185,14 @@ struct DetailView: View {
     }
 
     private func play(_ detail: DramaDetail, index: Int) {
-        model.play(detail, index: index, resume: lastPlayback ?? resume, recordsLocalHistory: resume == nil) {
-            [selected = $selected, lastPlayback = $lastPlayback] entry in
-            guard let index = detail.episodes.firstIndex(where: { $0.id == entry.episodeID }) else { return }
-            lastPlayback.wrappedValue = entry
+        let isPageSeason = detail.drama.id == self.detail?.drama.id
+        let entry = isPageSeason ? (lastPlayback ?? resume) : model.progress(for: detail.drama.id)
+        model.play(detail, index: index, resume: entry, recordsLocalHistory: entry == nil) {
+            [selected = $selected, lastPlayback = $lastPlayback] played in
+            // Browsed-season playback must not move the page season's resume highlight.
+            guard isPageSeason,
+                  let index = detail.episodes.firstIndex(where: { $0.id == played.episodeID }) else { return }
+            lastPlayback.wrappedValue = played
             selected.wrappedValue = index
         }
     }
@@ -322,14 +330,16 @@ struct DetailView: View {
 
     @ViewBuilder private var episodePicker: some View {
         if let detail {
-            let indexed = Array(detail.episodes.enumerated())
+            let shown = browsingSeason ?? detail
+            let isPageSeason = shown.drama.id == detail.drama.id
+            let indexed = Array(shown.episodes.enumerated())
             let displayed = reverseEpisodes ? Array(indexed.reversed()) : indexed
-            let baseline = model.followingEntry(for: detail.drama.id)?.baseline
+            let baseline = model.followingEntry(for: shown.drama.id)?.baseline
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 8) {
-                    SectionHeading(title: "选集", subtitle: detail.episodeCountLabel())
-                    if !detail.episodes.isEmpty { EpisodeDownloadButton(detail: detail) }
-                    if detail.episodes.count > 1 {
+                    SectionHeading(title: "选集", subtitle: shown.episodeCountLabel())
+                    if !shown.episodes.isEmpty { EpisodeDownloadButton(detail: shown) }
+                    if shown.episodes.count > 1 {
                         Button { reverseEpisodes.toggle() } label: {
                             Label(reverseEpisodes ? "倒序" : "正序", systemImage: "arrow.up.arrow.down")
                                 .font(.caption.weight(.medium))
@@ -342,28 +352,33 @@ struct DetailView: View {
                         .accessibilityIdentifier("detail.episodes.sort")
                     }
                 }
-                SeasonSelector(model: model, detail: detail, works: related, colors: model.appearance) {
-                    model.play($0)
+                SeasonSelector(model: model, detail: detail, browsingID: shown.drama.id,
+                               works: related, colors: model.appearance) { loaded in
+                    browsingSeason = loaded.drama.id == detail.drama.id ? nil : loaded
                 }
                 .id(detail.drama.id)
-                if let progress = resume ?? model.progress(for: drama.id), let label = progress.progressLabel {
+                if isPageSeason, let progress = resume ?? model.progress(for: drama.id), let label = progress.progressLabel {
                     let caption = detail.serializing == true && progress.completed
                         ? (progress.episodeIndex >= detail.latestEpisodeIndex
                             ? "已看至最新一集" : "第 \(progress.episodeIndex) 集已看完 · 接着看下一集")
                         : label
                     Text(caption).font(.caption).foregroundStyle(model.appearance.accent)
                 }
-                if detail.episodes.isEmpty { EmptyStateView(symbol: "film", title: "暂无可播放剧集", message: "可以稍后重试获取选集。") }
-                let watchedEntry = model.progress(for: drama.id) ?? resume
+                if shown.episodes.isEmpty { EmptyStateView(symbol: "film", title: "暂无可播放剧集", message: "可以稍后重试获取选集。") }
+                let watchedEntry = isPageSeason ? (model.progress(for: drama.id) ?? resume) : model.progress(for: shown.drama.id)
                 let grid = LazyVGrid(columns: [GridItem(.adaptive(minimum: 47), spacing: 10)], spacing: 10) {
                     ForEach(displayed, id: \.element.id) { index, episode in
-                        let watched = selected != index && (watchedEntry?.isWatched(episode.index) ?? false)
-                        Button { selected = index; play(detail, index: index) } label: {
-                            Text("\(episode.index)").font(.subheadline.weight(selected == index ? .bold : .regular)).frame(maxWidth: .infinity).frame(height: 46)
-                                .foregroundStyle(selected == index ? .white : model.appearance.ink.opacity(watched ? 0.45 : 1))
-                                .background(selected == index ? model.appearance.accent : model.appearance.surface, in: RoundedRectangle(cornerRadius: 11))
+                        let isSelected = isPageSeason && selected == index
+                        let watched = !isSelected && (watchedEntry?.isWatched(episode.index) ?? false)
+                        Button {
+                            if isPageSeason { selected = index }
+                            play(shown, index: index)
+                        } label: {
+                            Text("\(episode.index)").font(.subheadline.weight(isSelected ? .bold : .regular)).frame(maxWidth: .infinity).frame(height: 46)
+                                .foregroundStyle(isSelected ? .white : model.appearance.ink.opacity(watched ? 0.45 : 1))
+                                .background(isSelected ? model.appearance.accent : model.appearance.surface, in: RoundedRectangle(cornerRadius: 11))
                         }.buttonStyle(.plain)
-                            .episodeMarker(episode, newAfter: baseline, color: selected == index ? .white : model.appearance.accent, watched: watched)
+                            .episodeMarker(episode, newAfter: baseline, color: isSelected ? .white : model.appearance.accent, watched: watched)
                             .id(episode.id)
                     }
                 }
