@@ -992,6 +992,23 @@ private struct LegacyImmersivePager<Page: View>: UIViewControllerRepresentable {
     }
 }
 
+/// Mac feed action pill: translucent dark capsule with a hover lift, readable on bright frames.
+private struct FeedActionPill<Label: View>: View {
+    @ViewBuilder let label: () -> Label
+    @State private var hovering = false
+
+    var body: some View {
+        label()
+            .padding(.horizontal, 13)
+            .frame(minHeight: 38)
+            .background(.black.opacity(hovering ? 0.62 : 0.42), in: Capsule())
+            .overlay(Capsule().stroke(.white.opacity(hovering ? 0.34 : 0.18), lineWidth: 0.75))
+            .contentShape(Capsule())
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
 private struct ImmersivePage: View {
     let drama: Drama
     let index: Int
@@ -1096,87 +1113,141 @@ private struct ImmersivePage: View {
             ], startPoint: .top, endPoint: .bottom).frame(height: roomy ? 236 : 196)
         }.allowsHitTesting(false)
 
-        // Left column: status/heat badge + title + collapsible summary + play button with preview progress.
-        // Right column: 收藏、评论、选集 aligned with the play button.
+        // Mac: title block pinned to the picture's lower-left, with 收藏/评论/选集 as a
+        // horizontal pill row between the summary and the play button (user layout).
+        // iOS keeps the right-hand vertical rail.
+        #if targetEnvironment(macCatalyst)
+        VStack(alignment: .leading, spacing: 7) {
+            feedHeading(watched: watched, episodeNumber: episodeNumber)
+            feedActions(horizontal: true)
+                .padding(.top, 2)
+            playButton(episodeNumber: episodeNumber)
+                .padding(.top, 2)
+        }
+        .frame(maxWidth: wide ? 560 : .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 16 + insets.leading + macPictureLeadingInset)
+        .padding(.trailing, 12 + insets.trailing)
+        .padding(.bottom, 16 + insets.bottom)
+        .opacity(active && preview.holding ? 0.14 : 1)
+        #else
         HStack(alignment: .bottom, spacing: 14) {
             VStack(alignment: .leading, spacing: 7) {
-                statusPill(watched: watched, continues: episodeNumber != nil)
-                detailLink {
-                    HStack(alignment: .center, spacing: 6) {
-                        Text(drama.title)
-                            .font(.system(size: 20, weight: .bold))
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                            .shadow(color: .black.opacity(0.55), radius: 4, y: 1)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.95))
-                            .frame(width: 22, height: 22)
-                            .background(.white.opacity(0.18), in: Circle())
-                    }
-                    .padding(.vertical, 1)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("查看《\(drama.title)》详情")
-                .accessibilityIdentifier("immersive_detail_\(index)")
-
-                if roomy && !drama.summary.isEmpty {
-                    Button { withAnimation(.easeOut(duration: 0.18)) { summaryExpanded.toggle() } } label: {
-                        Text(drama.summary)
-                            .font(.footnote)
-                            .foregroundStyle(.white.opacity(0.82))
-                            .lineLimit(summaryExpanded ? 3 : 1)
-                            .multilineTextAlignment(.leading)
-                            .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .buttonStyle(.plain)
-                }
-
+                feedHeading(watched: watched, episodeNumber: episodeNumber)
                 playButton(episodeNumber: episodeNumber)
                     .padding(.top, 2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            VStack(spacing: roomy ? 14 : 8) {
-                let favorite = model.isFavorite(drama)
-                let favBusy = model.isFavoriteBusy(drama)
-                let initial = initialFavorite ?? favorite
-                let favoriteDelta: Int64 = (favorite && !initial) ? 1 : ((!favorite && initial) ? -1 : 0)
-                let baseFavorites = active ? (preview.detail?.favorites ?? 0) : 0
-                let displayFavorites = baseFavorites > 0 ? max(0, baseFavorites + favoriteDelta) : 0
-                let favoriteText = SeriesMetricFormat.railCount(displayFavorites, fallback: favorite ? "已收藏" : "收藏")
-                let commentCount = previewEpisode?.commentCount ?? drama.commentCount
-                let commentText = SeriesMetricFormat.railCount(commentCount, fallback: "评论")
-                Button { model.toggleFavorite(drama) } label: {
-                    rail(favorite ? "star.fill" : "star", favoriteText,
-                         tint: favorite ? Color(hex: 0xFFC56B) : .white)
-                        .opacity(favBusy ? 0.65 : 1)
-                }
-                .disabled(favBusy)
-                .accessibilityLabel(favorite ? "取消收藏" : "收藏")
-                .accessibilityIdentifier("immersive_favorite_\(index)")
-
-                Button(action: openComments) { rail("bubble.left", commentText) }
-                    .accessibilityLabel("评论")
-                    .accessibilityIdentifier("immersive_comments_\(index)")
-
-                detailLink {
-                    rail("square.grid.2x2", "选集")
-                }
-                .accessibilityIdentifier("immersive_episodes_\(index)")
-            }
-            .buttonStyle(.plain)
-            .onAppear { initialFavorite = model.isFavorite(drama) }
-            .onChange(of: drama.id) { _ in initialFavorite = model.isFavorite(drama) }
+            feedActions(horizontal: false)
         }
         .frame(maxWidth: wide ? 560 : .infinity)
         .padding(.leading, 16 + insets.leading)
         .padding(.trailing, 12 + insets.trailing)
         .padding(.bottom, 16 + insets.bottom)
         .opacity(active && preview.holding ? 0.14 : 1)
+        #endif
+    }
+
+    /// Left edge of the fitted picture inside the page, so the Mac title/action
+    /// cluster hugs the picture's lower-left instead of the window's black bar.
+    private var macPictureLeadingInset: CGFloat {
+        let size = preview.videoSize
+        let aspect = (active && size.width > 0 && size.height > 0) ? size.width / size.height : 9.0 / 16.0
+        let displayedWidth = min(pictureSize.width, pictureSize.height * aspect)
+        let inset = max(0, (pictureSize.width - displayedWidth) / 2)
+        return min(inset, max(0, pictureSize.width - 588))
+    }
+
+    @ViewBuilder private func feedHeading(watched: LibraryEntry?, episodeNumber: Int?) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            statusPill(watched: watched, continues: episodeNumber != nil)
+            detailLink {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(drama.title)
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .shadow(color: .black.opacity(0.55), radius: 4, y: 1)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.95))
+                        .frame(width: 22, height: 22)
+                        .background(.white.opacity(0.18), in: Circle())
+                }
+                .padding(.vertical, 1)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("查看《\(drama.title)》详情")
+            .accessibilityIdentifier("immersive_detail_\(index)")
+
+            if roomy && !drama.summary.isEmpty {
+                Button { withAnimation(.easeOut(duration: 0.18)) { summaryExpanded.toggle() } } label: {
+                    Text(drama.summary)
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.82))
+                        .lineLimit(summaryExpanded ? 3 : 1)
+                        .multilineTextAlignment(.leading)
+                        .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    @ViewBuilder private func feedActions(horizontal: Bool) -> some View {
+        AnyLayout(horizontal ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: roomy ? 14 : 8))) {
+            let favorite = model.isFavorite(drama)
+            let favBusy = model.isFavoriteBusy(drama)
+            let initial = initialFavorite ?? favorite
+            let favoriteDelta: Int64 = (favorite && !initial) ? 1 : ((!favorite && initial) ? -1 : 0)
+            let baseFavorites = active ? (preview.detail?.favorites ?? 0) : 0
+            let displayFavorites = baseFavorites > 0 ? max(0, baseFavorites + favoriteDelta) : 0
+            let favoriteText = SeriesMetricFormat.railCount(displayFavorites, fallback: favorite ? "已收藏" : "收藏")
+            let commentCount = previewEpisode?.commentCount ?? drama.commentCount
+            let commentText = SeriesMetricFormat.railCount(commentCount, fallback: "评论")
+            Button { model.toggleFavorite(drama) } label: {
+                actionLabel(favorite ? "star.fill" : "star", favoriteText, horizontal: horizontal,
+                     tint: favorite ? Color(hex: 0xFFC56B) : .white)
+                    .opacity(favBusy ? 0.65 : 1)
+            }
+            .disabled(favBusy)
+            .accessibilityLabel(favorite ? "取消收藏" : "收藏")
+            .accessibilityIdentifier("immersive_favorite_\(index)")
+
+            Button(action: openComments) { actionLabel("bubble.left", commentText, horizontal: horizontal) }
+                .accessibilityLabel("评论")
+                .accessibilityIdentifier("immersive_comments_\(index)")
+
+            detailLink {
+                actionLabel("square.grid.2x2", "选集", horizontal: horizontal)
+            }
+            .accessibilityIdentifier("immersive_episodes_\(index)")
+        }
+        .buttonStyle(.plain)
+        .onAppear { initialFavorite = model.isFavorite(drama) }
+        .onChange(of: drama.id) { _ in initialFavorite = model.isFavorite(drama) }
+    }
+
+    @ViewBuilder private func actionLabel(_ symbol: String, _ label: String, horizontal: Bool, tint: Color = .white) -> some View {
+        if horizontal {
+            FeedActionPill {
+                HStack(spacing: 6) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(tint)
+                    Text(label)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.95))
+                        .lineLimit(1)
+                }
+            }
+        } else {
+            rail(symbol, label, tint: tint)
+        }
     }
 
     @ViewBuilder private func detailLink<Label: View>(@ViewBuilder label: () -> Label) -> some View {
