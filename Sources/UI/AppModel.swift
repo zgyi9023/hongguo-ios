@@ -110,6 +110,15 @@ final class AppModel: ObservableObject {
             UserDefaults.standard.set(normalized, forKey: "playbackQuality")
         }
     }
+    /// Mac 播放锐化强度 0...100（0 = 关、走原生层零开销）。服务端码率低，默认温和锐化；
+    /// iOS 不应用此值、界面也不露出，保持原样。
+    @Published var sharpenAmount: Double {
+        didSet {
+            let clamped = min(max(sharpenAmount, 0), 100)
+            if clamped != sharpenAmount { sharpenAmount = clamped; return }
+            UserDefaults.standard.set(clamped, forKey: "sharpenAmount")
+        }
+    }
     /// 弹幕参数快照；每一项落盘一次，键名与 Android 端保持同一语义（coverage 用千分数）。
     @Published var danmaku: DanmakuSettings { didSet { danmaku.store(in: .standard) } }
     /// 横屏播放手势偏好；竖屏保持原有上下滑切集与长按后拖动调进度。
@@ -184,6 +193,12 @@ final class AppModel: ObservableObject {
         speedPopupStyle = defaults.string(forKey: "speedPopupStyle").flatMap(SpeedPopupStyle.init(rawValue:)) ?? .glass
         playerAspectMode = PlayerAspectMode.load(from: defaults)
         playbackQuality = PlaybackQuality.normalize(defaults.string(forKey: "playbackQuality"))
+        sharpenAmount = min(max(defaults.object(forKey: "sharpenAmount") as? Double ?? 35, 0), 100)
+        #if DEBUG
+        if let override = ProcessInfo.processInfo.environment["HONGSANFANG_DEBUG_SHARPEN"].flatMap(Double.init) {
+            sharpenAmount = min(max(override, 0), 100)
+        }
+        #endif
         danmaku = DanmakuSettings.load(from: defaults)
         playerGestures = PlayerGestureSettings.load(from: defaults)
         searchHistory = (defaults.stringArray(forKey: "search_history") ?? [])

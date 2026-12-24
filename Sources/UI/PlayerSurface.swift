@@ -25,6 +25,16 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
     private var manualPiPWaitingForAvailability = false
     private var manualPiPStartTimeout: Task<Void, Never>?
     private weak var session: PlayerSession?
+    #if targetEnvironment(macCatalyst)
+    private var sharpenAmount: Double = 0
+    private var sharpenAspectMode: PlayerAspectMode = .fit
+    private var sharpenVideoSize: CGSize = .zero
+    private var sharpenView: SharpenMetalView?
+    private var sharpenOutput: AVPlayerItemVideoOutput?
+    private weak var sharpenItem: AVPlayerItem?
+    private var sharpenItemObservation: NSKeyValueObservation?
+    private var sharpenUnavailable = false
+    #endif
 
     override init() {
         super.init()
@@ -43,6 +53,10 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
             guard let self else { return }
             self.view.playerLayer.player = self.videoLayerAttached ? player : nil
             self.updatePiPAvailability()
+            #if targetEnvironment(macCatalyst)
+            self.observeSharpenItem(of: player)
+            self.updateSharpen()
+            #endif
         }
         layerObservation = view.playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] _, _ in
             Task { @MainActor in
@@ -61,6 +75,10 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
     }
 
     func unbind() {
+        #if targetEnvironment(macCatalyst)
+        sharpenItemObservation = nil
+        teardownSharpen()
+        #endif
         clearManualPiPRequest()
         pip?.stopPictureInPicture()
         releasePiPController()
@@ -85,7 +103,96 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
             session.surfaceDisplayChanged(ready)
         }
         updatePiPAvailability()
+        #if targetEnvironment(macCatalyst)
+        updateSharpen()
+        #endif
     }
+
+    #if targetEnvironment(macCatalyst)
+    /// Mac sharpening overlay state, driven from PlayerSurfaceView. Amount 0 (or
+    /// PiP / background-audio detach) removes the video output entirely, so the
+    /// native AVPlayerLayer path carries zero extra cost.
+    func setSharpen(amount: Double, aspectMode: PlayerAspectMode, videoSize: CGSize) {
+        sharpenAmount = amount
+        sharpenAspectMode = aspectMode
+        sharpenVideoSize = videoSize
+        updateSharpen()
+    }
+
+    private func observeSharpenItem(of player: AVPlayer?) {
+        sharpenItemObservation = player?.observe(\.currentItem, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in self?.updateSharpen() }
+        }
+    }
+
+    private func updateSharpen() {
+        let player = session?.player
+        let item = player?.currentItem
+        let active = sharpenAmount > 0 && !sharpenUnavailable && videoLayerAttached
+            && !pipActive && !pipStarting && player != nil && item != nil
+        guard active, let player, let item else {
+            teardownSharpen()
+            return
+        }
+        if sharpenView == nil {
+            let overlay = SharpenMetalView()
+            guard overlay.isUsable else {
+                sharpenUnavailable = true
+                return
+            }
+            overlay.onFailure = { [weak self] in
+                guard let self else { return }
+                self.sharpenUnavailable = true
+                self.teardownSharpen()
+            }
+            overlay.frame = view.bounds
+            overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.addSubview(overlay)
+            sharpenView = overlay
+        }
+        guard let overlay = sharpenView else { return }
+        if sharpenItem !== item || sharpenOutput == nil {
+            if let sharpenOutput, let sharpenItem { sharpenItem.remove(sharpenOutput) }
+            let output = AVPlayerItemVideoOutput(outputSettings: [
+                // NV12 as decoded; the sharpen shader converts BT.709 to RGB,
+                // avoiding a full-frame BGRA conversion every frame.
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                kCVPixelBufferMetalCompatibilityKey as String: true,
+            ])
+            item.add(output)
+            sharpenOutput = output
+            sharpenItem = item
+            loadSharpenRotation(for: item)
+        }
+        overlay.player = player
+        overlay.output = sharpenOutput
+        overlay.amount = sharpenAmount
+        overlay.aspectMode = sharpenAspectMode
+        overlay.videoSize = sharpenVideoSize
+        overlay.start()
+    }
+
+    private func teardownSharpen() {
+        sharpenView?.stop()
+        sharpenView?.removeFromSuperview()
+        sharpenView = nil
+        if let sharpenOutput, let sharpenItem { sharpenItem.remove(sharpenOutput) }
+        sharpenOutput = nil
+        sharpenItem = nil
+    }
+
+    private func loadSharpenRotation(for item: AVPlayerItem) {
+        Task { @MainActor [weak self, weak item] in
+            guard let item,
+                  let track = try? await item.asset.loadTracks(withMediaType: .video).first,
+                  let transform = try? await track.load(.preferredTransform),
+                  let self, self.sharpenItem === item, let overlay = self.sharpenView else { return }
+            let degrees = atan2(transform.b, transform.a) * 180 / .pi
+            let steps = Int((degrees / 90).rounded())
+            overlay.rotationSteps = ((steps % 4) + 4) % 4
+        }
+    }
+    #endif
 
     private func refreshAutomaticPiP() {
         guard let app = session?.app else { return }
@@ -137,6 +244,9 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
     func startPictureInPicture() {
         guard pipPossible, !pipStarting, !pipActive, let controller = preparePiPController() else { return }
         pipStarting = true
+        #if targetEnvironment(macCatalyst)
+        updateSharpen() // PiP renders from the native layer; drop the overlay first
+        #endif
         manualPiPWaitingForAvailability = true
         // A new controller may report readiness later. Release it if AVKit never starts the transition.
         manualPiPStartTimeout = Task { [weak self] in
@@ -170,6 +280,9 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
         }
         if !automaticPiPEnabled { releasePiPController() }
         updatePiPAvailability()
+        #if targetEnvironment(macCatalyst)
+        updateSharpen()
+        #endif
         if UIApplication.shared.applicationState == .background { closedInBackground?() }
     }
 
@@ -178,6 +291,9 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
             guard let self, let controller, self.pip === controller else { return }
             self.clearManualPiPRequest()
             self.pipStarting = true
+            #if targetEnvironment(macCatalyst)
+            self.updateSharpen()
+            #endif
         }
     }
     nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
@@ -252,10 +368,20 @@ struct PlayerLayerView: UIViewRepresentable {
 struct PlayerSurfaceView: UIViewRepresentable {
     let surface: PlayerSurface
     let aspectMode: PlayerAspectMode
-    func makeUIView(context: Context) -> PlayerLayerHost { surface.view }
+    var sharpenAmount: Double = 0
+    var videoSize: CGSize = .zero
+    func makeUIView(context: Context) -> PlayerLayerHost {
+        #if targetEnvironment(macCatalyst)
+        surface.setSharpen(amount: sharpenAmount, aspectMode: aspectMode, videoSize: videoSize)
+        #endif
+        return surface.view
+    }
     func updateUIView(_ uiView: PlayerLayerHost, context: Context) {
         let gravity = aspectMode.videoGravity
         if uiView.playerLayer.videoGravity != gravity { uiView.playerLayer.videoGravity = gravity }
+        #if targetEnvironment(macCatalyst)
+        surface.setSharpen(amount: sharpenAmount, aspectMode: aspectMode, videoSize: videoSize)
+        #endif
     }
 }
 

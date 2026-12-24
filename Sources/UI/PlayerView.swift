@@ -655,7 +655,8 @@ struct PlayerScreen: View {
     private func currentPage(height: CGFloat) -> some View {
         ZStack {
             Color.black
-            PlayerSurfaceView(surface: surface, aspectMode: effectiveAspectMode)
+            PlayerSurfaceView(surface: surface, aspectMode: effectiveAspectMode,
+                              sharpenAmount: model.sharpenAmount, videoSize: session.videoSize)
             if effectiveAspectMode == .fit, !landscape, !commentsVisible, !surface.pipActive, !surface.pipStarting,
                scenePhase == .active, session.rendered, session.error == nil,
                session.videoSize.height > session.videoSize.width,
@@ -2024,10 +2025,22 @@ extension PlayerScreen {
                         }
                     }
                 }
+                Divider().overlay(.white.opacity(0.12)).padding(.vertical, 4)
+                HStack(spacing: 8) {
+                    Text("锐化").font(.subheadline)
+                    Slider(value: $model.sharpenAmount, in: 0...100, step: 1)
+                        .tint(Color(hex: 0xF08058))
+                        .accessibilityLabel("画面锐化强度")
+                        .accessibilityIdentifier("player.sharpen")
+                    Text(model.sharpenAmount < 1 ? "关" : "\(Int(model.sharpenAmount))")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.75))
+                        .frame(width: 26, alignment: .trailing)
+                }
+                .padding(.horizontal, 10).frame(height: 36)
             }
         }
         .padding(6)
-        .frame(width: 190)
+        .frame(width: popup == .quality ? 240 : 190)
         .background(Color(hex: 0x1C1E22).opacity(0.96), in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.12), lineWidth: 1))
         .shadow(color: .black.opacity(0.5), radius: 16, y: 6)

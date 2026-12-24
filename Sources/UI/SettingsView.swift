@@ -478,10 +478,25 @@ struct PlaybackSettingsView: View {
                 PlaybackSpeedControls(speed: model.speed, accent: model.appearance.accent, identifier: "settings.speed",
                                       title: "默认播放倍速", commit: { model.speed = $0 })
                     .padding(.vertical, 5)
+                #if targetEnvironment(macCatalyst)
+                HStack(spacing: 12) {
+                    Text("画面锐化")
+                    Slider(value: $model.sharpenAmount, in: 0...100, step: 1)
+                        .accessibilityLabel("画面锐化强度")
+                        .accessibilityIdentifier("settings.sharpen")
+                    Text(model.sharpenAmount < 1 ? "关" : "\(Int(model.sharpenAmount))")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        .frame(width: 26, alignment: .trailing)
+                }
+                #endif
             } header: {
                 Text("画质与倍速")
             } footer: {
+                #if targetEnvironment(macCatalyst)
+                Text("默认清晰度为自动，本集无所选档位时自动匹配最接近画质。服务端码率较低，锐化可在播放页清晰度菜单里随时调，0 为关闭（走原生画面）。长按播放画面可临时 2× 加速，当前倍速高于 2× 时保持当前倍速。")
+                #else
                 Text("默认清晰度为自动，本集无所选档位时自动匹配最接近画质。长按播放画面可临时 2× 加速，当前倍速高于 2× 时保持当前倍速。")
+                #endif
             }
 
             Section {
