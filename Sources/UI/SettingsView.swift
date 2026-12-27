@@ -500,6 +500,22 @@ struct PlaybackSettingsView: View {
             }
 
             Section {
+                Picker("背景音压低", selection: $model.backgroundDuckingMode) {
+                    ForEach(BackgroundDuckingMode.allCases) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+                .accessibilityIdentifier("settings.backgroundDucking")
+                if let notice = model.backgroundDuckingNotice {
+                    Text(notice).font(.caption).foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("声音")
+            } footer: {
+                Text("压低背景音乐、突出对白：弱档约压 6dB、强档约压 9dB（合成素材实测），自动按设备性能选档，播放页菜单可随时切换。关闭为原生声音、零开销。AI增强模型未就绪，当前降级为强档。")
+            }
+
+            Section {
                 Toggle("默认开启官方弹幕", isOn: danmakuEnabledBinding)
                     .accessibilityIdentifier("settings.danmaku")
             } header: {

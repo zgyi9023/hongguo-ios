@@ -126,6 +126,21 @@ final class AppModel: ObservableObject {
     }
     /// 实际生效强度：开关关时为 0。
     var effectiveSharpenAmount: Double { sharpenEnabled ? sharpenAmount : 0 }
+    /// 背景音压低档位（自动/关/弱/强/AI增强），默认自动。生效档位同步给
+    /// 音频 tap 的共享状态，播放中切换即时生效；关档零开销。
+    @Published var backgroundDuckingMode: BackgroundDuckingMode {
+        didSet {
+            UserDefaults.standard.set(backgroundDuckingMode.rawValue, forKey: "backgroundDuckingMode")
+            BackgroundDuckingState.shared.set(backgroundDuckingEffective)
+        }
+    }
+    var backgroundDuckingEffective: BackgroundDuckingEffective {
+        BackgroundDuckingResolver.resolve(mode: backgroundDuckingMode).effective
+    }
+    /// AI/自动降级提示，无降级时为 nil。
+    var backgroundDuckingNotice: String? {
+        BackgroundDuckingResolver.resolve(mode: backgroundDuckingMode).notice
+    }
     @Published var danmaku: DanmakuSettings { didSet { danmaku.store(in: .standard) } }
     /// 横屏播放手势偏好；竖屏保持原有上下滑切集与长按后拖动调进度。
     @Published var playerGestures: PlayerGestureSettings { didSet { playerGestures.store(in: .standard) } }
@@ -206,6 +221,11 @@ final class AppModel: ObservableObject {
         sharpenAmount = min(max(defaults.object(forKey: "sharpenAmount") as? Double ?? 35, 0), 100)
         #endif
         sharpenEnabled = defaults.object(forKey: "sharpenEnabled") as? Bool ?? true
+        let duckingMode = defaults.string(forKey: "backgroundDuckingMode")
+            .flatMap(BackgroundDuckingMode.init(rawValue:)) ?? .auto
+        backgroundDuckingMode = duckingMode
+        BackgroundDuckingState.shared.set(
+            BackgroundDuckingResolver.resolve(mode: duckingMode).effective)
         #if DEBUG
         if let override = ProcessInfo.processInfo.environment["HONGSANFANG_DEBUG_SHARPEN"].flatMap(Double.init) {
             sharpenAmount = min(max(override, 0), 100)

@@ -690,6 +690,18 @@ private struct TVMyView: View {
                 Text("源流最高 1080p、码率较低，画质提升用锐化改善清晰观感，变不出原始细节。关闭后走原生画面、零额外开销。")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("声音") {
+                Picker("背景音压低", selection: $model.backgroundDuckingMode) {
+                    ForEach(BackgroundDuckingMode.allCases) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+                if let notice = model.backgroundDuckingNotice {
+                    Text(notice).font(.caption).foregroundStyle(.secondary)
+                }
+                Text("压低背景音乐、突出对白：弱档约压 6dB、强档约压 9dB（合成素材实测），自动按设备性能选档，播放菜单可随时切换。关闭为原生声音、零开销。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("播放") {
                 Picker("倍速", selection: Binding(
                     get: { model.speed },
@@ -925,12 +937,16 @@ struct TVPlayerView: View {
                         Label(session.qualityLabel, systemImage: "rectangle.on.rectangle")
                     }.focused($focus, equals: "ctl-quality")
                     Button { openMenuPanel("sharpen") } label: {
-                        Label(model.sharpenEnabled ? "画质 · \(Int(model.sharpenAmount))" : "画质关",
+                        Label(model.sharpenEnabled ? "画质\(Int(model.sharpenAmount))" : "画质关",
                               systemImage: "wand.and.stars")
                     }.focused($focus, equals: "ctl-sharpen")
+                    Button { openMenuPanel("ducking") } label: {
+                        Label("背景音\(model.backgroundDuckingMode.label)",
+                              systemImage: "speaker.wave.2")
+                    }.focused($focus, equals: "ctl-ducking")
                 }
-                .buttonStyle(TVFocusButtonStyle(filled: true, horizontalPadding: 16, verticalPadding: 10))
-                .font(.system(size: 26, weight: .semibold)).lineLimit(1)
+                .buttonStyle(TVFocusButtonStyle(filled: true, horizontalPadding: 11, verticalPadding: 10))
+                .font(.system(size: 23, weight: .semibold)).lineLimit(1)
                 .frame(maxWidth: .infinity)
                 Text(focusMode ? "左右键选择按钮 · 确认执行 · 返回键收起" : "左右快进退 · 上下切集 · 确认键打开菜单 · 播放键暂停")
                     .font(.caption).foregroundStyle(.white.opacity(0.5))
@@ -961,6 +977,12 @@ struct TVPlayerView: View {
                     (PlaybackQuality.label(quality),
                      PlaybackQuality.normalize(model.playbackQuality) == quality,
                      { session.setQuality(quality) })
+                }
+            case "ducking":
+                return BackgroundDuckingMode.allCases.map { mode in
+                    (mode == .ai ? "AI增强（降级强档）" : "背景音 · \(mode.label)",
+                     model.backgroundDuckingMode == mode,
+                     { model.backgroundDuckingMode = mode })
                 }
             default:
                 var list: [(String, Bool, () -> Void)] = [

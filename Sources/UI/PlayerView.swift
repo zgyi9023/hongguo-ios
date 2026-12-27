@@ -71,7 +71,7 @@ struct PlayerScreen: View {
     @State private var desktopSeekFraction: CGFloat = 0
     @State private var desktopEpisodeHint: String?
     @State private var desktopPanEpisodeDirection = 0
-    enum DesktopPopup { case speed, quality }
+    enum DesktopPopup { case speed, quality, ducking }
     private var touchLocked: Bool { orientationBeforeTouchLock != nil }
     /// Holding for 2× hides the same elements, for as long as the hold lasts.
     private var chromeHidden: Bool { touchLocked || cleanScreen || session.holding }
@@ -2001,6 +2001,9 @@ extension PlayerScreen {
                 desktopTextButton(session.qualityLabel, label: "清晰度") {
                     desktopPopup = desktopPopup == .quality ? nil : .quality
                 }
+                desktopTextButton(model.backgroundDuckingMode.shortLabel, label: "背景音压低") {
+                    desktopPopup = desktopPopup == .ducking ? nil : .ducking
+                }
                 desktopIconButton("rectangle.bottomthird.inset.filled",
                                   label: desktopBelowOpen ? "折叠选集" : "展开选集") {
                     withAnimation(.easeInOut(duration: 0.2)) { desktopBelowOpen.toggle() }
@@ -2052,10 +2055,22 @@ extension PlayerScreen {
                         .frame(width: 26, alignment: .trailing)
                 }
                 .padding(.horizontal, 10).frame(height: 36)
+            case .ducking:
+                ForEach(BackgroundDuckingMode.allCases) { mode in
+                    desktopPopupRow(mode == .ai ? "AI增强（降级强档）" : "背景音 · \(mode.label)",
+                                    selected: model.backgroundDuckingMode == mode) {
+                        model.backgroundDuckingMode = mode
+                        desktopPopup = nil
+                    }
+                }
+                if let notice = model.backgroundDuckingNotice {
+                    Text(notice).font(.caption).foregroundStyle(.white.opacity(0.7))
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                }
             }
         }
         .padding(6)
-        .frame(width: popup == .quality ? 240 : 190)
+        .frame(width: popup == .speed ? 190 : 240)
         .background(Color(hex: 0x1C1E22).opacity(0.96), in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.12), lineWidth: 1))
         .shadow(color: .black.opacity(0.5), radius: 16, y: 6)

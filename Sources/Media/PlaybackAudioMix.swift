@@ -48,6 +48,7 @@ enum PlaybackAudioMix {
                 let state = MTAudioProcessingTapGetStorage(tap).assumingMemoryBound(to: TapState.self)
                 if (flags | flagsOut.pointee) & kMTAudioProcessingTapFlag_StartOfStream != 0 {
                     state.pointee.loudness.reset()
+                    state.pointee.ducking?.reset()
                 }
                 state.pointee.process(buffers, frames: framesOut.pointee)
             }
@@ -62,6 +63,8 @@ enum PlaybackAudioMix {
 // The tap owns all state. Its real-time callback processes the supplied memory in place.
 private struct TapState {
     var loudness: PlaybackLoudness
+    var ducking: BackgroundDuckingProcessor?
+    private var int16Scratch = [Float](repeating: 0, count: 2048 * 2)
     private let channels: Int
     private let planar: Bool
     private let bytesPerFrame: Int
@@ -74,6 +77,8 @@ private struct TapState {
         channels = Int(format.mChannelsPerFrame)
         planar = flags & kAudioFormatFlagIsNonInterleaved != 0 && channels == 2
         loudness = PlaybackLoudness(sampleRate: format.mSampleRate)
+        ducking = (channels == 1 || channels == 2)
+            ? BackgroundDuckingProcessor(sampleRate: format.mSampleRate, channels: channels) : nil
         let sampleBytes = isFloat ? 4 : 2
         let stride = sampleBytes * (planar ? 1 : channels)
         guard format.mFormatID == kAudioFormatLinearPCM, channels == 1 || channels == 2,
@@ -97,12 +102,48 @@ private struct TapState {
         }
         guard let samples = list[0].mData else { return }
         let right = planar ? list[1].mData : nil
+        // 背景音压低在响度限幅之前；关档完全跳过（零开销、与旧行为一致）。
+        let effective = BackgroundDuckingState.shared.current()
         if floatingPoint {
-            loudness.process(samples.assumingMemoryBound(to: Float.self), frames: frames, channels: channels,
-                             right: right?.assumingMemoryBound(to: Float.self))
-        } else {
+            let ptr = samples.assumingMemoryBound(to: Float.self)
+            let rightPtr = right?.assumingMemoryBound(to: Float.self)
+            if effective != .off || !(ducking?.isIdle ?? true) {
+                ducking?.process(ptr, frames: frames, channels: channels, right: rightPtr, effective: effective)
+            }
+            loudness.process(ptr, frames: frames, channels: channels, right: rightPtr)
+        } else if effective == .off && (ducking?.isIdle ?? true) {
             loudness.process(samples.assumingMemoryBound(to: Int16.self), frames: frames, channels: channels,
                              right: right?.assumingMemoryBound(to: Int16.self))
+        } else {
+            processInt16WithDucking(samples.assumingMemoryBound(to: Int16.self),
+                                    right: right?.assumingMemoryBound(to: Int16.self),
+                                    frames: frames, effective: effective)
+        }
+    }
+
+    private mutating func processInt16WithDucking(_ samples: UnsafeMutablePointer<Int16>,
+                                                  right: UnsafeMutablePointer<Int16>?,
+                                                  frames: Int, effective: BackgroundDuckingEffective) {
+        let stride = right == nil ? channels : 1
+        let other = right ?? samples.advanced(by: channels - 1)
+        var offset = 0
+        while offset < frames {
+            let chunk = min(2048, frames - offset)
+            int16Scratch.withUnsafeMutableBufferPointer { buf in
+                for i in 0..<chunk {
+                    buf[i * 2] = Float(samples[(offset + i) * stride]) / 32768
+                    buf[i * 2 + 1] = channels == 2 ? Float(other[(offset + i) * stride]) / 32768 : buf[i * 2]
+                }
+                ducking?.process(buf.baseAddress!, frames: chunk, channels: 2, right: nil, effective: effective)
+                loudness.process(buf.baseAddress!, frames: chunk, channels: 2, right: nil)
+                for i in 0..<chunk {
+                    samples[(offset + i) * stride] = Int16(max(-32768, min(32767, floor(buf[i * 2] * 32768 + 0.5))))
+                    if channels == 2 {
+                        other[(offset + i) * stride] = Int16(max(-32768, min(32767, floor(buf[i * 2 + 1] * 32768 + 0.5))))
+                    }
+                }
+            }
+            offset += chunk
         }
     }
 }
