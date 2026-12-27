@@ -14,7 +14,7 @@ struct TVRootView: View {
     @State private var tab: Int = {
         #if DEBUG
         if let raw = ProcessInfo.processInfo.environment["HONGSANFANG_TV_TAB"], let value = Int(raw) {
-            return min(max(value, 0), 5)
+            return min(max(value, 0), 6)
         }
         #endif
         return 0
@@ -30,10 +30,12 @@ struct TVRootView: View {
                 .tabItem { Label("搜索", systemImage: "text.magnifyingglass") }.tag(2)
             NavigationStack { TVRankView().background(Color(hex: 0x101114).ignoresSafeArea()) }
                 .tabItem { Label("排行", systemImage: "chart.bar.fill") }.tag(3)
+            NavigationStack { TVHistoryView().background(Color(hex: 0x101114).ignoresSafeArea()) }
+                .tabItem { Label("历史", systemImage: "clock.arrow.circlepath") }.tag(4)
             NavigationStack { TVLibraryView().background(Color(hex: 0x101114).ignoresSafeArea()) }
-                .tabItem { Label("片单", systemImage: "clock.arrow.circlepath") }.tag(4)
+                .tabItem { Label("片单", systemImage: "bookmark.fill") }.tag(5)
             NavigationStack { TVMyView().background(Color(hex: 0x101114).ignoresSafeArea()) }
-                .tabItem { Label("我的", systemImage: "person.crop.circle") }.tag(5)
+                .tabItem { Label("我的", systemImage: "person.crop.circle") }.tag(6)
         }
         .tint(Color(hex: 0xF08058))
     }
@@ -41,33 +43,62 @@ struct TVRootView: View {
 
 // MARK: Shared bits
 
+/// tvOS reports a 1920x1080 point canvas for both 1080p and 4K output, but
+/// TVs may overscan. Keep interactive content inside a generous safe margin
+/// and derive widths from the actual container instead of fixed points, so
+/// the same layout scales cleanly at either output resolution.
+private enum TVLayout {
+    static let horizontalMargin: CGFloat = 90
+    static let gridSpacing: CGFloat = 36
+    static let gridColumns = 6
+    static var grid: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: gridSpacing), count: gridColumns)
+    }
+}
+
+/// No visual of its own and no native focus wash (the default tvOS focus
+/// morph paints a giant white blob over a full-screen label).
+private struct TVInvisibleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
 private struct TVPosterCard: View {
     let drama: Drama
-    var width: CGFloat = 250
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            PosterView(drama: drama).frame(width: width)
-            Text(drama.title).font(.headline).lineLimit(2)
-                .frame(width: width, alignment: .leading)
+        VStack(alignment: .leading, spacing: 12) {
+            PosterView(drama: drama).frame(maxWidth: .infinity)
+            Text(drama.title).font(.system(size: 30, weight: .semibold)).lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
             if drama.episodeCount > 0 {
-                Text("全 \(drama.episodeCount) 集").font(.caption).foregroundStyle(.secondary)
+                Text("全 \(drama.episodeCount) 集").font(.system(size: 24)).foregroundStyle(.secondary)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 private struct TVDramaGrid: View {
     let dramas: [Drama]
     var onAppearLast: (() -> Void)? = nil
+    @FocusState private var focusedID: String?
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 40)], spacing: 44) {
+        LazyVGrid(columns: TVLayout.grid, spacing: 48) {
             ForEach(dramas) { drama in
                 NavigationLink { DetailView(drama: drama) } label: { TVPosterCard(drama: drama) }
-                    .buttonStyle(.card)
+                    .buttonStyle(TVCardButtonStyle())
+                    .focused($focusedID, equals: drama.id)
                     .onAppear { if drama.id == dramas.last?.id { onAppearLast?() } }
             }
         }
-        .padding(.horizontal, 48).padding(.vertical, 20)
+        .padding(.horizontal, TVLayout.horizontalMargin).padding(.vertical, 24)
+        #if DEBUG
+        .task {
+            if ProcessInfo.processInfo.environment["HONGSANFANG_TV_GRID_FOCUS"] == "1" {
+                try? await Task.sleep(for: .seconds(1))
+                focusedID = dramas.first?.id
+            }
+        }
+        #endif
     }
 }
 
@@ -82,7 +113,7 @@ private struct TVChipRow: View {
                         .buttonStyle(TVFocusButtonStyle(filled: true))
                 }
             }
-            .padding(.horizontal, 48).padding(.vertical, 8)
+            .padding(.horizontal, TVLayout.horizontalMargin).padding(.vertical, 8)
         }
     }
 }
@@ -125,8 +156,10 @@ private struct TVRecommendView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let drama = current {
+                GeometryReader { geometry in
                 HStack(spacing: 0) {
-                    infoPanel(drama).frame(width: 760)
+                    infoPanel(drama)
+                        .frame(width: geometry.size.width * 0.40)
                     ZStack {
                         AsyncImage(url: URL(string: drama.coverURL)) { phase in
                             if let image = phase.image {
@@ -143,10 +176,12 @@ private struct TVRecommendView: View {
                             }
                         }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(width: geometry.size.width * 0.60,
+                           height: geometry.size.height)
                     .clipped()
                 }
-                .ignoresSafeArea()
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                }
             } else {
                 TVLoadingState(loading: loader.isLoading, error: loader.error,
                                empty: !loader.isLoading) { load(reset: true) }
@@ -196,7 +231,7 @@ private struct TVRecommendView: View {
             Spacer()
             Text("\(index + 1) / \(loader.dramas.count)")
                 .font(.headline).foregroundStyle(.white.opacity(0.55))
-            Text(drama.title).font(.system(size: 54, weight: .bold))
+            Text(drama.title).font(.system(size: 48, weight: .bold))
                 .foregroundStyle(.white).lineLimit(3)
             if drama.episodeCount > 0 {
                 Text("全 \(drama.episodeCount) 集")
@@ -206,16 +241,16 @@ private struct TVRecommendView: View {
                 Text(drama.summary).font(.body).foregroundStyle(.white.opacity(0.72))
                     .lineLimit(4)
             }
-            HStack(spacing: 24) {
+            HStack(spacing: 16) {
                 Button {
                     model.play(drama)
                 } label: {
-                    Label("立即播放", systemImage: "play.fill").font(.title3.bold()).lineLimit(1).fixedSize()
+                    Label("立即播放", systemImage: "play.fill").font(.headline.bold()).lineLimit(1).fixedSize()
                 }
                 .buttonStyle(TVFocusButtonStyle(filled: true))
                 .focused($focus, equals: "play")
                 NavigationLink { DetailView(drama: drama) } label: {
-                    Label("选集", systemImage: "square.grid.2x2").font(.title3).lineLimit(1).fixedSize()
+                    Label("选集", systemImage: "square.grid.2x2").font(.headline).lineLimit(1).fixedSize()
                 }
                 .buttonStyle(TVFocusButtonStyle(filled: true))
                 Button {
@@ -223,11 +258,11 @@ private struct TVRecommendView: View {
                 } label: {
                     Label(model.isFavorite(drama) ? "已收藏" : "收藏",
                           systemImage: model.isFavorite(drama) ? "star.fill" : "star")
-                        .font(.title3).lineLimit(1).fixedSize()
+                        .font(.headline).lineLimit(1).fixedSize()
                 }
                 .buttonStyle(TVFocusButtonStyle(filled: true))
             }
-            HStack(spacing: 24) {
+            HStack(spacing: 16) {
                 Button { step(-1) } label: { Label("上一部", systemImage: "chevron.up") }
                     .buttonStyle(TVFocusButtonStyle(filled: true)).disabled(index == 0)
                 Button { step(1) } label: { Label("下一部", systemImage: "chevron.down") }
@@ -239,7 +274,8 @@ private struct TVRecommendView: View {
                 .font(.caption).foregroundStyle(.white.opacity(0.45))
             Spacer()
         }
-        .padding(.horizontal, 70)
+        .padding(.leading, TVLayout.horizontalMargin)
+        .padding(.trailing, 40)
         .frame(maxHeight: .infinity)
         .background(Color(hex: 0x101114))
     }
@@ -327,18 +363,18 @@ private struct TVSearchView: View {
                         .buttonStyle(TVFocusButtonStyle(filled: true))
                         .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-                .padding(.horizontal, 48).padding(.top, 20)
+                .padding(.horizontal, TVLayout.horizontalMargin).padding(.top, 20)
 
                 if !suggestions.isEmpty {
                     TVChipRow(items: suggestions.map { ($0, $0) },
                               selection: Binding(get: { submitted }, set: { submit($0) }))
                 }
                 if submitted.isEmpty, !history.isEmpty {
-                    Text("搜索历史").font(.title3.bold()).padding(.horizontal, 60)
+                    Text("搜索历史").font(.title3.bold()).padding(.horizontal, TVLayout.horizontalMargin)
                     TVChipRow(items: history.map { ($0, $0) },
                               selection: Binding(get: { submitted }, set: { query = $0; submit($0) }))
                     Button("清空历史", role: .destructive) { historyRaw = "" }
-                        .padding(.horizontal, 60)
+                        .padding(.horizontal, TVLayout.horizontalMargin)
                 }
 
                 if !submitted.isEmpty {
@@ -405,7 +441,7 @@ private struct TVRankView: View {
                                         .font(.system(size: 44, weight: .bold))
                                         .foregroundStyle(entry.rank <= 3 ? Color(hex: 0xF08058) : .secondary)
                                         .frame(width: 90)
-                                    PosterView(drama: entry.drama).frame(width: 110)
+                                    PosterView(drama: entry.drama).frame(width: 140)
                                     VStack(alignment: .leading, spacing: 8) {
                                         Text(entry.drama.title).font(.title3.bold()).lineLimit(2)
                                         if !entry.heat.isEmpty {
@@ -420,11 +456,11 @@ private struct TVRankView: View {
                                 }
                                 .padding(24)
                             }
-                            .buttonStyle(.card)
+                            .buttonStyle(TVCardButtonStyle())
                             .onAppear { if entry.id == entries.last?.id { Task { await load() } } }
                         }
                     }
-                    .padding(.horizontal, 48).padding(.vertical, 20)
+                    .padding(.horizontal, TVLayout.horizontalMargin).padding(.vertical, 20)
                 }
             }
         }
@@ -449,46 +485,73 @@ private struct TVRankView: View {
     }
 }
 
-// MARK: 片单（收藏 / 历史 + 手动同步）
+// MARK: 历史（独立一级页 + 手动同步）
 
-private struct TVLibraryView: View {
+/// Shared poster grid for 历史 / 片单： fixed 6 large cards inside the safe margin.
+private struct TVEntryGrid: View {
+    let rows: [(drama: Drama, subtitle: String, opens: Bool)]
+    @FocusState private var focusedID: String?
+    var body: some View {
+        LazyVGrid(columns: TVLayout.grid, spacing: 48) {
+            ForEach(rows, id: \.drama.id) { row in
+                if row.opens {
+                    NavigationLink { DetailView(drama: row.drama) } label: { card(row) }
+                        .buttonStyle(TVCardButtonStyle())
+                        .focused($focusedID, equals: row.drama.id)
+                } else {
+                    card(row)
+                }
+            }
+        }
+        .padding(.horizontal, TVLayout.horizontalMargin).padding(.vertical, 24)
+        #if DEBUG
+        .task {
+            if ProcessInfo.processInfo.environment["HONGSANFANG_TV_GRID_FOCUS"] == "1" {
+                try? await Task.sleep(for: .seconds(1))
+                focusedID = rows.first?.drama.id
+            }
+        }
+        #endif
+    }
+    private func card(_ row: (drama: Drama, subtitle: String, opens: Bool)) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            PosterView(drama: row.drama).frame(maxWidth: .infinity)
+            Text(row.drama.title)
+                .font(.system(size: 30, weight: .semibold)).lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(row.subtitle)
+                .font(.system(size: 24)).foregroundStyle(Color(hex: 0xF08058))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct TVHistoryView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var account = AccountService.shared
-    @State private var section = "history"
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 HStack(spacing: 32) {
-                    TVChipRow(items: [("history", "观看历史"), ("favorites", "我的收藏")],
-                              selection: $section)
+                    Text("观看历史").font(.system(size: 40, weight: .bold))
+                        .padding(.leading, TVLayout.horizontalMargin)
                     Spacer()
                     syncButton
                 }
+                .padding(.top, 24)
                 if let syncError = account.historySyncError {
-                    Text(syncError).foregroundStyle(.orange).padding(.horizontal, 60)
+                    Text(syncError).foregroundStyle(.orange).padding(.horizontal, TVLayout.horizontalMargin)
                 }
-                let entries = section == "history" ? model.visibleHistory : model.visibleFavorites
+                let entries = model.visibleHistory
                 if entries.isEmpty {
-                    Text(section == "history" ? "暂无观看历史" : "暂无收藏")
+                    Text(account.authenticated ? "暂无观看历史" : "暂无观看历史，登录后自动同步")
                         .foregroundStyle(.secondary).padding(60)
                         .frame(maxWidth: .infinity)
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 40)], spacing: 44) {
-                        ForEach(entries) { entry in
-                            NavigationLink { DetailView(drama: entry.drama) } label: {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    PosterView(drama: entry.drama).frame(width: 250)
-                                    Text(entry.drama.title).font(.headline).lineLimit(2)
-                                        .frame(width: 250, alignment: .leading)
-                                    Text(entry.episodeIndex > 0 ? "看到第 \(entry.episodeIndex) 集" : "未开始")
-                                        .font(.caption).foregroundStyle(Color(hex: 0xF08058))
-                                }
-                            }
-                            .buttonStyle(.card)
-                        }
-                    }
-                    .padding(.horizontal, 48).padding(.vertical, 20)
+                    TVEntryGrid(rows: entries.map {
+                        ($0.drama, $0.episodeIndex > 0 ? "看到第 \($0.episodeIndex) 集" : "未开始", true)
+                    })
                 }
             }
         }
@@ -514,7 +577,64 @@ private struct TVLibraryView: View {
         }
         .buttonStyle(TVFocusButtonStyle(filled: true))
         .disabled(account.historySyncing)
-        .padding(.trailing, 60)
+        .padding(.trailing, TVLayout.horizontalMargin)
+    }
+}
+
+// MARK: 片单（收藏 / 点赞 / 预约）
+
+private struct TVLibraryView: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var account = AccountService.shared
+    @State private var section = "favorites"
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                TVChipRow(items: [("favorites", "我的收藏"), ("likes", "我的点赞"), ("reservations", "我的预约")],
+                          selection: $section)
+                    .padding(.top, 24)
+                let rows = currentRows
+                if rows.isEmpty {
+                    Text(emptyText).foregroundStyle(.secondary).padding(60)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    TVEntryGrid(rows: rows)
+                }
+            }
+        }
+    }
+
+    private var emptyText: String {
+        switch section {
+        case "likes": return account.authenticated ? "暂无点赞" : "登录后查看点赞"
+        case "reservations": return account.authenticated ? "暂无预约" : "登录后查看预约"
+        default: return "暂无收藏"
+        }
+    }
+
+    private var currentRows: [(drama: Drama, subtitle: String, opens: Bool)] {
+        switch section {
+        case "likes":
+            return account.likes.map { ($0, "已点赞", true) }
+        case "reservations":
+            let sorted = account.reservations.sorted { lhs, rhs in
+                if lhs.online != rhs.online { return !lhs.online }
+                let l = lhs.publishAt ?? 0, r = rhs.publishAt ?? 0
+                if (l > 0) != (r > 0) { return l > 0 }
+                return l < r
+            }
+            return sorted.map { reservation in
+                let label = releaseLabel(reservation.publishText, publishAtMs: reservation.publishAt ?? 0)
+                return (reservation.drama,
+                        reservation.online ? "已上线" : (label.isEmpty ? "上线时间暂未公布" : label),
+                        reservation.canOpen)
+            }
+        default:
+            return model.visibleFavorites.map {
+                ($0.drama, $0.episodeIndex > 0 ? "看到第 \($0.episodeIndex) 集" : "未开始", true)
+            }
+        }
     }
 }
 
@@ -649,20 +769,23 @@ struct TVPlayerView: View {
                 controls.transition(.opacity)
             }
             if !focusMode && !episodesVisible {
-                Color.clear
-                    .focusable()
-                    .focused($focus, equals: "stage")
-                    .onMoveCommand { direction in
-                        showControls()
-                        switch direction {
-                        case .left: session.seekBy(-10)
-                        case .right: session.seekBy(10)
-                        case .up: session.previous()
-                        case .down: session.next()
-                        default: break
-                        }
+                // A real Button (not Color.clear + tap gesture) so the Siri
+                // remote select press reliably enters menu focus mode.
+                Button { enterFocusMode() } label: {
+                    Color.clear.contentShape(Rectangle()).focusEffectDisabled()
+                }
+                .buttonStyle(TVInvisibleButtonStyle())
+                .focused($focus, equals: "stage")
+                .onMoveCommand { direction in
+                    showControls()
+                    switch direction {
+                    case .left: session.seekBy(-10)
+                    case .right: session.seekBy(10)
+                    case .up: session.previous()
+                    case .down: session.next()
+                    default: break
                     }
-                    .onTapGesture { enterFocusMode() }
+                }
             }
             if episodesVisible {
                 episodePanel.transition(.move(edge: .trailing))
@@ -676,7 +799,12 @@ struct TVPlayerView: View {
             else if controlsVisible { enterFocusMode() }
             else { dismiss() }
         }
-        .onChange(of: focus) { _ in if focusMode { scheduleHide() } }
+        .onChange(of: focus) { value in
+            #if DEBUG
+            NSLog("[TVPlayer] focus=%@", value ?? "nil")
+            #endif
+            if focusMode { scheduleHide() }
+        }
         .task {
             session.setSceneActive(scenePhase == .active)
             surface.bind(session)
@@ -706,6 +834,7 @@ struct TVPlayerView: View {
             HStack(alignment: .top, spacing: 24) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(session.detail.drama.title).font(.title2.bold()).lineLimit(1)
+                        .truncationMode(.tail)
                     Text("第 \(session.episode.index) 集 / \(session.detail.episodeCountLabel())")
                         .font(.headline).foregroundStyle(.white.opacity(0.7))
                 }
@@ -724,7 +853,7 @@ struct TVPlayerView: View {
                     Text(clock(session.duration)).font(.headline.monospacedDigit())
                         .foregroundStyle(.white.opacity(0.65))
                 }
-                HStack(spacing: 20) {
+                HStack(spacing: 12) {
                     Button { session.previous() } label: {
                         Label("上一集", systemImage: "backward.end.fill")
                     }.disabled(session.index == 0).focused($focus, equals: "ctl-prev")
@@ -736,17 +865,19 @@ struct TVPlayerView: View {
                     Button { session.next() } label: {
                         Label("下一集", systemImage: "forward.end.fill")
                     }.disabled(session.index + 1 >= session.detail.episodes.count)
+                        .focused($focus, equals: "ctl-next")
                     Button { session.seekBy(-10) } label: {
                         Label("快退", systemImage: "gobackward.10")
-                    }
+                    }.focused($focus, equals: "ctl-rewind")
                     Button { session.seekBy(10) } label: {
                         Label("快进", systemImage: "goforward.10")
-                    }
+                    }.focused($focus, equals: "ctl-forward")
                     Button {
                         episodesVisible = true
+                        focusEpisodePanel()
                     } label: {
                         Label("选集", systemImage: "square.grid.2x2")
-                    }
+                    }.focused($focus, equals: "ctl-episodes")
                     Button {
                         var next = model.danmaku
                         next.enabled.toggle()
@@ -754,33 +885,31 @@ struct TVPlayerView: View {
                     } label: {
                         Label(model.danmaku.enabled ? "弹幕开" : "弹幕关",
                               systemImage: "text.bubble")
-                    }
+                    }.focused($focus, equals: "ctl-danmaku")
                     Menu {
                         ForEach([Float(0.75), 1, 1.25, 1.5, 2], id: \.self) { rate in
                             Button(PlaybackSpeed.label(rate)) { session.setSpeed(rate) }
                         }
                     } label: {
                         Label(PlaybackSpeed.label(model.speed), systemImage: "gauge.with.dots.needle.50percent")
-                    }
+                    }.focused($focus, equals: "ctl-speed")
                     Menu {
                         ForEach(PlaybackQuality.options, id: \.self) { quality in
                             Button(PlaybackQuality.label(quality)) { session.setQuality(quality) }
                         }
                     } label: {
                         Label(session.qualityLabel, systemImage: "rectangle.on.rectangle")
-                    }
-                    Button { dismiss() } label: {
-                        Label("退出", systemImage: "xmark")
-                    }
+                    }.focused($focus, equals: "ctl-quality")
                 }
-                .buttonStyle(TVFocusButtonStyle(filled: true))
-                .font(.headline).lineLimit(1).fixedSize()
+                .buttonStyle(TVFocusButtonStyle(filled: true, horizontalPadding: 16, verticalPadding: 10))
+                .font(.system(size: 26, weight: .semibold)).lineLimit(1)
+                .frame(maxWidth: .infinity)
                 Text(focusMode ? "左右键选择按钮 · 确认执行 · 返回键收起" : "左右快进退 · 上下切集 · 确认键打开菜单 · 播放键暂停")
                     .font(.caption).foregroundStyle(.white.opacity(0.5))
             }
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 70).padding(.vertical, 48)
+        .padding(.horizontal, TVLayout.horizontalMargin).padding(.vertical, 56)
         .background(
             LinearGradient(colors: [.black.opacity(0.55), .clear, .clear, .black.opacity(0.72)],
                            startPoint: .top, endPoint: .bottom)
@@ -817,11 +946,13 @@ struct TVPlayerView: View {
                                 .opacity(watched && offset != session.index ? 0.55 : 1)
                             }
                             .buttonStyle(TVFocusButtonStyle(cornerRadius: 14))
+                            .focused($focus, equals: "ep-\(offset)")
                         }
                     }
                 }
                 Button("关闭选集") { episodesVisible = false; enterFocusMode() }
                     .buttonStyle(TVFocusButtonStyle(filled: true))
+                    .focused($focus, equals: "ep-close")
             }
             .padding(48)
             .frame(width: 720)
@@ -835,14 +966,31 @@ struct TVPlayerView: View {
     private func enterFocusMode() {
         controlsVisible = true
         focusMode = true
-        focus = "ctl-play"
         scheduleHide()
+        // Assign focus a beat after the stage layer leaves the tree,
+        // otherwise the focus engine drops it and no button highlights.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            guard focusMode && !episodesVisible else { return }
+            #if DEBUG
+            // Headless focus verification: HONGSANFANG_TV_FOCUS=ctl-next etc.
+            if let target = ProcessInfo.processInfo.environment["HONGSANFANG_TV_FOCUS"],
+               target.hasPrefix("ctl-") { focus = target; return }
+            #endif
+            focus = "ctl-play"
+        }
+    }
+    private func focusEpisodePanel() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            if episodesVisible { focus = "ep-\(session.index)" }
+        }
     }
     private func exitFocusMode() {
         focusMode = false
         controlsVisible = false
         hideTask?.cancel()
-        focus = "stage"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            if !focusMode && !episodesVisible { focus = "stage" }
+        }
     }
     private func scheduleHide() {
         hideTask?.cancel()

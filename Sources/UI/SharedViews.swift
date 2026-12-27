@@ -49,23 +49,56 @@ extension View {
 
 
 #if os(tvOS)
+/// Poster-card focus: orange outline + slight scale only. The native tvOS
+/// `.card` style lays a white wash over the whole card when focused, hiding
+/// the poster, title and episode label — never use it for content cards.
+struct TVCardButtonStyle: ButtonStyle {
+    var cornerRadius: CGFloat = 18
+    func makeBody(configuration: Configuration) -> some View {
+        TVCardButtonBody(configuration: configuration, cornerRadius: cornerRadius)
+    }
+    private struct TVCardButtonBody: View {
+        let configuration: Configuration
+        let cornerRadius: CGFloat
+        @Environment(\.isFocused) private var isFocused
+        var body: some View {
+            configuration.label
+                .padding(10)
+                .background(Color.white.opacity(isFocused ? 0.08 : 0),
+                            in: RoundedRectangle(cornerRadius: cornerRadius))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius)
+                        .stroke(isFocused ? Color(hex: 0xF08058) : Color.clear, lineWidth: 4)
+                )
+                .scaleEffect(isFocused ? 1.04 : 1)
+                .shadow(color: isFocused ? Color(hex: 0xC94426).opacity(0.4) : .clear, radius: 16, y: 8)
+                .animation(.easeOut(duration: 0.15), value: isFocused)
+                .focusEffectDisabled()
+        }
+    }
+}
 /// Clean tvOS focus: orange rounded border + slight scale, numbers stay readable.
 /// Replaces the default white morphing focus blob over custom cells.
 struct TVFocusButtonStyle: ButtonStyle {
     var cornerRadius: CGFloat = 14
     var filled: Bool = false
+    var horizontalPadding: CGFloat = 22
+    var verticalPadding: CGFloat = 12
     func makeBody(configuration: Configuration) -> some View {
-        TVFocusButtonBody(configuration: configuration, cornerRadius: cornerRadius, filled: filled)
+        TVFocusButtonBody(configuration: configuration, cornerRadius: cornerRadius, filled: filled,
+                          horizontalPadding: horizontalPadding, verticalPadding: verticalPadding)
     }
     private struct TVFocusButtonBody: View {
         let configuration: Configuration
         let cornerRadius: CGFloat
         let filled: Bool
+        let horizontalPadding: CGFloat
+        let verticalPadding: CGFloat
         @Environment(\.isFocused) private var isFocused
         var body: some View {
             configuration.label
-                .padding(.horizontal, filled ? 22 : 0)
-                .padding(.vertical, filled ? 12 : 0)
+                .padding(.horizontal, filled ? horizontalPadding : 0)
+                .padding(.vertical, filled ? verticalPadding : 0)
                 .background(filled ? (isFocused ? Color(hex: 0xC94426) : Color.white.opacity(0.14)) : Color.clear,
                             in: RoundedRectangle(cornerRadius: cornerRadius))
                 .foregroundStyle(filled ? Color.white : Color.primary)
