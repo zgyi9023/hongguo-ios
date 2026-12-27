@@ -45,6 +45,27 @@ struct ThinPortraitSeekBar: View {
 
     @State private var dragging = false
 
+
+    private func scrubGesture(width: CGFloat) -> some Gesture {
+        #if os(tvOS)
+        TapGesture()
+        #else
+        DragGesture(minimumDistance: 0)
+            .onChanged { gesture in
+                guard enabled, duration > 0 else { return }
+                if !dragging { dragging = true }
+                let ratio = min(max(Double(gesture.location.x / width), 0), 1)
+                onScrubChanged(ratio * duration)
+            }
+            .onEnded { gesture in
+                guard dragging else { return }
+                let ratio = min(max(Double(gesture.location.x / width), 0), 1)
+                dragging = false
+                onScrubEnded(ratio * duration)
+            }
+        #endif
+    }
+
     private var fraction: Double {
         guard duration > 0 else { return 0 }
         return min(max(value / duration, 0), 1)
@@ -72,21 +93,7 @@ struct ThinPortraitSeekBar: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { gesture in
-                        guard enabled, duration > 0 else { return }
-                        if !dragging { dragging = true }
-                        let ratio = min(max(Double(gesture.location.x / width), 0), 1)
-                        onScrubChanged(ratio * duration)
-                    }
-                    .onEnded { gesture in
-                        guard dragging else { return }
-                        let ratio = min(max(Double(gesture.location.x / width), 0), 1)
-                        dragging = false
-                        onScrubEnded(ratio * duration)
-                    }
-            )
+            .gesture(scrubGesture(width: width))
             .animation(.easeOut(duration: 0.14), value: dragging)
         }
         .frame(height: 24)

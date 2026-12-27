@@ -142,7 +142,7 @@ final class RecentFeedFrames: ObservableObject {
     }
 
     private static func image(_ output: AVPlayerItemVideoOutput, at time: CMTime) -> CIImage? {
-        if #available(iOS 27, macOS 27, *) {
+        if #available(iOS 27, macOS 27, tvOS 27, *) {
             return output.pixelBufferAndDisplayTime(forItemTime: time).pixelBuffer?.withUnsafeBuffer {
                 CIImage(cvPixelBuffer: $0)
             }

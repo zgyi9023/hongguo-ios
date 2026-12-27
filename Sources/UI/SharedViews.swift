@@ -1,5 +1,51 @@
 import SwiftUI
 
+// MARK: - tvOS unavailable modifier shims (no-op on tvOS, original elsewhere)
+extension View {
+    @ViewBuilder func hgInlineNavigationTitle() -> some View {
+        #if os(tvOS)
+        self
+        #else
+        self.navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+    @ViewBuilder func hgHiddenScrollBackground() -> some View {
+        #if os(tvOS)
+        self
+        #else
+        self.scrollContentBackground(.hidden)
+        #endif
+    }
+    @ViewBuilder func hgStatusBarHidden(_ hidden: Bool) -> some View {
+        #if os(tvOS)
+        self
+        #else
+        self.statusBarHidden(hidden)
+        #endif
+    }
+    @ViewBuilder func hgSwipeDelete(_ action: @escaping () -> Void) -> some View {
+        #if os(tvOS)
+        self
+        #else
+        self.swipeActions { Button("删除", role: .destructive, action: action) }
+        #endif
+    }
+    @ViewBuilder func hgOnHover(_ action: @escaping (Bool) -> Void) -> some View {
+        #if os(tvOS)
+        self
+        #else
+        self.onHover(perform: action)
+        #endif
+    }
+    @ViewBuilder func hgTextSelectionEnabled() -> some View {
+        #if os(tvOS)
+        self
+        #else
+        self.textSelection(.enabled)
+        #endif
+    }
+}
+
 struct PosterView: View {
     let drama: Drama
     var ratio: CGFloat = 0.7
@@ -70,7 +116,7 @@ struct FailureView: View {
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: "wifi.exclamationmark").font(.system(size: 27)).foregroundStyle(model.appearance.muted)
-            Text(message).font(.subheadline).foregroundStyle(model.appearance.muted).multilineTextAlignment(.center).textSelection(.enabled)
+            Text(message).font(.subheadline).foregroundStyle(model.appearance.muted).multilineTextAlignment(.center).hgTextSelectionEnabled()
             Button("重新加载", action: retry).buttonStyle(.borderedProminent).tint(model.appearance.accent)
         }.frame(maxWidth: .infinity).padding(24).background(model.appearance.surface, in: RoundedRectangle(cornerRadius: 18))
     }
@@ -232,6 +278,8 @@ struct WrapFlowLayout: Layout {
 #if targetEnvironment(macCatalyst)
 import ImageIO
 import UIKit
+
+
 
 /// Poster decoded at card size instead of full resolution: a wall of originals would
 /// otherwise hold tens of MB of bitmaps for 150pt cards.

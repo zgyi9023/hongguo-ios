@@ -17,7 +17,9 @@ struct HongguoApp: App {
         #else
         URLCache.shared = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 200 * 1024 * 1024)
         #endif
+        #if !os(tvOS)
         UNUserNotificationCenter.current().delegate = LocalReservations.shared
+        #endif
     }
     var body: some Scene {
         #if targetEnvironment(macCatalyst)
@@ -46,12 +48,21 @@ struct RootView: View {
 
     var body: some View {
         RootTabView(selection: model.tabSelection)
-        .fullScreenCover(item: $model.playback) { request in PlayerScreen(request: request, model: model).id(request.id).environmentObject(library) }
+        .fullScreenCover(item: $model.playback) { request in
+            #if os(tvOS)
+            TVPlayerView(request: request, model: model).id(request.id).environmentObject(library)
+            #else
+            PlayerScreen(request: request, model: model).id(request.id).environmentObject(library)
+            #endif
+        }
         .overlay { openingOverlay }
         .alert("暂时无法播放", isPresented: openErrorVisible) { Button("好") { model.openError = nil } } message: { Text(model.openError ?? "") }
         .sheet(isPresented: $welcomeVisible, onDismiss: { hasChosenTheme = true }) { themeWelcome }
         .onChange(of: model.windowStyle) { _ in model.applyWindowStyle() }
-        .onAppear { model.startAppearanceTracking(); if !hasChosenTheme { pendingTheme = model.theme; welcomeVisible = true } }
+        .onAppear { model.startAppearanceTracking(); if !hasChosenTheme { pendingTheme = model.theme; #if !os(tvOS)
+ welcomeVisible = true
+ #endif
+ } }
         .onChange(of: systemScheme) { _ in model.refreshSystemAppearance() }
         .onChange(of: scenePhase) { phase in
             AccountService.shared.setAppActive(phase == .active)
@@ -77,7 +88,7 @@ struct RootView: View {
                                          selectSeasonEpisode: { _, _ in }, select: { _ in })
                         .frame(width: ProcessInfo.processInfo.environment["HONGSANFANG_DEBUG_STRIP_NARROW"] == "1" ? 700 : nil)
                         .navigationTitle(detail.episodeCountLabel("全部"))
-                        .navigationBarTitleDisplayMode(.inline)
+                        .hgInlineNavigationTitle()
                 }
                 .preferredColorScheme(.dark)
                 .environmentObject(model).environmentObject(library)
@@ -114,7 +125,9 @@ private struct RootTabView: View {
     @ObservedObject var selection: TabSelection
 
     var body: some View {
-        #if targetEnvironment(macCatalyst)
+        #if os(tvOS)
+        TVRootView()
+        #elseif targetEnvironment(macCatalyst)
         DesktopRootView(selection: selection)
         #else
         phoneTabs

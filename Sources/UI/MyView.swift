@@ -689,11 +689,11 @@ struct AboutView: View {
                 Text("红三方是基于有个果 iOS（上游 OOIUa/hongguo-ios）的改版，非官方客户端；分发版本须保留开源许可与对应源码。离线剧集独立于播放缓存，卸载会移除下载，未登录时的本地记录在卸载后移除。")
             }
         }
-        .scrollContentBackground(.hidden)
+        .hgHiddenScrollBackground()
         .appBackground(model.appearance)
         .tint(model.appearance.accent)
         .navigationTitle("关于软件")
-        .navigationBarTitleDisplayMode(.inline)
+        .hgInlineNavigationTitle()
         .secondaryPage()
     }
 }

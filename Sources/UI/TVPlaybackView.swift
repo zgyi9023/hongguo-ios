@@ -1,6 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
 
+#if os(tvOS)
+/// Apple TV 本身就是电视，DLNA 投屏入口在 tvOS 不提供。
+@MainActor enum TransferIdleTimer {
+    static func acquire(_ token: UUID) {}
+    static func release(_ token: UUID) {}
+}
+struct TVPlaybackView: View {
+    let session: PlayerSession
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(spacing: 24) {
+            Text("Apple TV 无需投屏").font(.title3.bold())
+            Button("返回") { dismiss() }
+        }.padding(60)
+    }
+}
+#else
+
+
 /// Downloads and local casting can overlap. Restore the user's normal lock policy only after both finish.
 @MainActor enum TransferIdleTimer {
     private static var owners = Set<UUID>()
@@ -320,7 +339,7 @@ struct TVPlaybackView: View {
                     }
                 }
                 Text("投屏时请保持这个页面在前台，关闭页面会结束投屏。").font(.footnote).foregroundStyle(.secondary)
-            }.navigationTitle("电视投屏").navigationBarTitleDisplayMode(.inline)
+            }.navigationTitle("电视投屏").hgInlineNavigationTitle()
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() }.disabled(control.busy) } }
         }.interactiveDismissDisabled(control.busy || control.selected != nil)
         .task { control.scan() }
@@ -332,3 +351,4 @@ struct TVPlaybackView: View {
         return String(format: "%02d:%02d", safe / 60, safe % 60)
     }
 }
+#endif

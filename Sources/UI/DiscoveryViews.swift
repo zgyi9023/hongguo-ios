@@ -183,7 +183,7 @@ struct HomeView: View {
             }
         }
         .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
+        .hgInlineNavigationTitle()
         .task {
             guard !loader.hasLoaded, !loader.isLoading else { return }
             if feed == .recommendation { startInitialGuessLoad() }
@@ -600,11 +600,15 @@ private struct ImmersiveFeed: View {
             .scrollDisabled(discussion != nil)
             // Keep the current page whole when the device folds or unfolds.
             .scrollPosition(id: $current, anchor: .top)
+            #if os(tvOS)
+            pager
+            #else
             if #available(iOS 18, *) {
                 pager.onScrollPhaseChange { _, phase in isPaging = phase != .idle }
             } else {
                 pager.simultaneousGesture(DragGesture().updating($dragging) { _, dragging, _ in dragging = true })
             }
+            #endif
         } else {
             LegacyImmersivePager(dramas: loader.dramas, current: $current, isPaging: $isPaging, pagingLocked: discussion != nil) { index, drama in
                 page(drama, index: index, size: size, insets: insets, stage: stage,
@@ -1004,7 +1008,7 @@ private struct FeedActionPill<Label: View>: View {
             .background(.black.opacity(hovering ? 0.62 : 0.42), in: Capsule())
             .overlay(Capsule().stroke(.white.opacity(hovering ? 0.34 : 0.18), lineWidth: 0.75))
             .contentShape(Capsule())
-            .onHover { hovering = $0 }
+            .hgOnHover { hovering = $0 }
             .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }
@@ -1623,6 +1627,9 @@ struct DiscoverView: View {
     #endif
 
     private var channelSwipe: some Gesture {
+        #if os(tvOS)
+        TapGesture()
+        #else
         DragGesture(minimumDistance: 18, coordinateSpace: .named("discoverViewport"))
             .updating($swipePage) { value, page, _ in
                 page = channelPosition(for: value)
@@ -1632,8 +1639,10 @@ struct DiscoverView: View {
                 let index = Int(page.rounded())
                 if genres[index] != genre { genre = genres[index] }
             }
+        #endif
     }
 
+    #if !os(tvOS)
     private func channelPosition(for value: DragGesture.Value) -> CGFloat? {
         // Keep edge gestures, horizontal strips and vertical list scrolling independent.
         let start = value.startLocation
@@ -1647,6 +1656,8 @@ struct DiscoverView: View {
         let delta = (layoutDirection == .rightToLeft ? drag.width : -drag.width) / distance
         return min(CGFloat(genres.count - 1), max(0, CGFloat(index) + min(1, max(-1, delta))))
     }
+
+    #endif
 
     private var quickFilterBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -1709,7 +1720,7 @@ struct DiscoverView: View {
                     }
                     if groups.isEmpty && !filtersLoading && filtersError == nil { Text("当前类型暂无更多筛选条件。").foregroundStyle(model.appearance.muted) }
                 }.padding(20)
-            }.appBackground(model.appearance).navigationTitle("筛选").navigationBarTitleDisplayMode(.inline)
+            }.appBackground(model.appearance).navigationTitle("筛选").hgInlineNavigationTitle()
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { filtersVisible = false } } }
                 .safeAreaInset(edge: .bottom) { HStack(spacing: 12) { Button("重置") { draft = [:] }.buttonStyle(.bordered).frame(maxWidth: .infinity); Button("查看结果") { selection = draft; filtersVisible = false; load(reset: true) }.buttonStyle(.borderedProminent).frame(maxWidth: .infinity) }.tint(model.appearance.accent).controlSize(.large).padding().background(model.appearance.surface) }
         }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)

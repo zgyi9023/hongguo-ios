@@ -122,7 +122,7 @@ struct PlayerScreen: View {
                                commit: session.setSpeed)
         }
         .preferredColorScheme(.dark)
-            .statusBarHidden(landscape || portraitImmersive)
+            .hgStatusBarHidden(landscape || portraitImmersive)
             .persistentSystemOverlays(landscape && chromeHidden ? .hidden : .automatic)
             .sheet(item: $activeSheet, onDismiss: { startPendingSeason(); detailClosed() }) { sheet in
                 switch sheet {
@@ -1110,7 +1110,12 @@ struct PlayerScreen: View {
         VStack(alignment: .leading, spacing: compact ? 6 : 13) {
             HStack(spacing: 10) {
                 Text(timeLabel(session.scrubbing ? session.previewPosition : session.position)).font(.caption.monospacedDigit()).frame(minWidth: 36)
+                #if os(tvOS)
+                ProgressView(value: session.duration > 0 ? min(max((session.scrubbing ? session.previewPosition : session.position) / session.duration, 0), 1) : 0)
+                    .tint(Color(hex: 0xF08058)).accessibilityLabel("播放进度")
+                #else
                 Slider(value: Binding(get: { session.scrubbing ? session.previewPosition : session.position }, set: { session.previewPosition = $0 }), in: 0...max(session.duration, 1), onEditingChanged: session.setSeeking).tint(Color(hex: 0xF08058)).disabled(session.duration <= 0).accessibilityLabel("播放进度")
+                #endif
                 Text(timeLabel(session.duration)).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.6)).frame(minWidth: 36)
             }
             HStack(spacing: 8) {
@@ -1150,7 +1155,7 @@ struct PlayerScreen: View {
                 else if session.error != nil { session.retry() }
             }
             .navigationTitle(episodeSheetTitle ?? session.detail.episodeCountLabel("全部"))
-            .navigationBarTitleDisplayMode(.inline)
+            .hgInlineNavigationTitle()
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { activeSheet = nil } } }
         }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible).preferredColorScheme(.dark)
     }
@@ -1213,7 +1218,7 @@ struct PlayerScreen: View {
 
     private var danmakuSheet: some View {
         NavigationStack { DanmakuSettingsPanel(model: session.app)
-            .navigationTitle("弹幕设置").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("弹幕设置").hgInlineNavigationTitle()
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { activeSheet = nil } } }
         }.presentationDetents([.height(415), .large]).presentationDragIndicator(.visible).preferredColorScheme(.dark)
     }
@@ -1259,7 +1264,7 @@ struct LibraryEpisodeSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .appBackground(model.appearance)
             .navigationTitle(sheetTitle ?? detail?.episodeCountLabel("全部") ?? "选集")
-            .navigationBarTitleDisplayMode(.inline)
+            .hgInlineNavigationTitle()
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
@@ -1446,11 +1451,19 @@ private struct VideoGestureView: UIViewRepresentable {
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:))); tap.require(toFail: hold); tap.require(toFail: doubleTap)
         // Portrait vertical pan drives episode paging; landscape pan follows the configured action.
         // Hold and pan are mutually exclusive via delegate checks so 2× acceleration and drag gestures never overlap.
-        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.panned(_:))); pan.maximumNumberOfTouches = 1; pan.delegate = context.coordinator
-        let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pinchChanged(_:)))
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.panned(_:)))
+        #if !os(tvOS)
+        pan.maximumNumberOfTouches = 1
+        #endif
+        pan.delegate = context.coordinator
         context.coordinator.holdRecognizer = hold
         context.coordinator.panRecognizer = pan
+        #if os(tvOS)
+        let recognizers: [UIGestureRecognizer] = [hold, doubleTap, tap, pan]
+        #else
+        let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pinchChanged(_:)))
         let recognizers: [UIGestureRecognizer] = [hold, doubleTap, tap, pan, pinch]
+        #endif
         recognizers.forEach { $0.isEnabled = enabled; view.addGestureRecognizer($0) }
         return view
     }
@@ -1472,12 +1485,14 @@ private struct VideoGestureView: UIViewRepresentable {
         private var portraitSeeking = false
         private var activeLandscapeKind: LandscapeGestureKind?
         init(_ parent: VideoGestureView) { self.parent = parent }
+        #if !os(tvOS)
         @objc func pinchChanged(_ gesture: UIPinchGestureRecognizer) {
             if gesture.state == .began { pinchDecided = false }
             guard gesture.state == .changed, !pinchDecided, gesture.scale >= 1.18 || gesture.scale <= 0.85 else { return }
             pinchDecided = true
             parent.pinched(gesture.scale > 1)
         }
+        #endif
         @objc func tapped(_ gesture: UITapGestureRecognizer) { if let x = fraction(gesture) { parent.tap(x) } }
         @objc func doubleTapped(_ gesture: UITapGestureRecognizer) { if let x = fraction(gesture) { parent.doubleTap(x) } }
         private func fraction(_ gesture: UIGestureRecognizer) -> CGFloat? {
@@ -1498,7 +1513,7 @@ private struct VideoGestureView: UIViewRepresentable {
                     guard abs(x - anchor) > Self.seekThreshold else { return }
                     holdSeeking = true; holdAnchorX = x
                     parent.holdEnded()
-                    UISelectionFeedbackGenerator().selectionChanged()
+                    hgSelectionFeedback()
                 }
                 parent.seekChanged((x - (holdAnchorX ?? x)) / view.bounds.width)
             case .ended:
@@ -1521,7 +1536,7 @@ private struct VideoGestureView: UIViewRepresentable {
                     switch gesture.state {
                     case .began:
                         gesture.setTranslation(.zero, in: view)
-                        UISelectionFeedbackGenerator().selectionChanged()
+                        hgSelectionFeedback()
                         parent.seekBegan()
                     case .changed:
                         parent.seekChanged(gesture.translation(in: view).x / width)
@@ -1563,7 +1578,7 @@ private struct VideoGestureView: UIViewRepresentable {
                 switch gesture.state {
                 case .began:
                     gesture.setTranslation(.zero, in: view)
-                    UISelectionFeedbackGenerator().selectionChanged()
+                    hgSelectionFeedback()
                     parent.seekBegan()
                 case .changed:
                     parent.seekChanged(translation.x / width)
@@ -2477,3 +2492,10 @@ private struct DesktopInteractionView: UIViewRepresentable {
     }
 }
 #endif
+
+/// tvOS 无触觉反馈。
+@MainActor func hgSelectionFeedback() {
+    #if !os(tvOS)
+    UISelectionFeedbackGenerator().selectionChanged()
+    #endif
+}

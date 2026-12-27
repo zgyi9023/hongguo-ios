@@ -514,3 +514,44 @@ private struct PlayerBatteryGlyph: View {
     }
 }
 #endif
+
+#if os(tvOS)
+import Combine
+/// tvOS 音量由遥控器/电视控制，App 内不调系统音量；保留同名 API。
+final class SystemVolumeController: ObservableObject {
+    func cleanup() {}
+    func beginGesture() {}
+    func endGesture() {}
+    func currentLevel() -> Double { 0.5 }
+    func setLevel(_ level: Double) -> Double { level }
+}
+enum PlayerLevelControl: String {
+    case brightness, volume
+    var label: String { self == .brightness ? "亮度" : "音量" }
+}
+import SwiftUI
+enum SystemBrightnessController {
+    static func currentLevel() -> Double { 0.5 }
+    static func setLevel(_ level: Double) -> Double { level }
+}
+struct SystemVolumeBridgeView: View {
+    let controller: SystemVolumeController
+    var body: some View { Color.clear }
+}
+struct PlayerLevelButton: View {
+    let kind: PlayerLevelControl
+    let volume: SystemVolumeController
+    let height: CGFloat
+    @Binding var selection: PlayerLevelControl?
+    @Binding var touching: PlayerLevelControl?
+    var body: some View { Color.clear.frame(width: 1, height: height) }
+}
+struct PlayerGestureHud: View {
+    let kind: LandscapeGestureKind
+    let level: Double
+    var body: some View { EmptyView() }
+}
+struct PlayerSystemStatusView: View {
+    var body: some View { EmptyView() }
+}
+#endif

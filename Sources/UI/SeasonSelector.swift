@@ -96,14 +96,14 @@ struct SeasonSelector: View {
         stripContentWidth > stripContainerWidth + 4 && stripContainerWidth > 0
     }
 
-    @available(iOS 18, *)
+    @available(iOS 18, tvOS 18, *)
     private var stripScrollBinding: Binding<ScrollPosition> {
         Binding(get: { (stripScrollBox as? ScrollPosition) ?? ScrollPosition() },
                 set: { stripScrollBox = $0 })
     }
 
     private func scrollStrip(by delta: CGFloat) {
-        guard #available(iOS 18, *) else { return }
+        guard #available(iOS 18, tvOS 18, *) else { return }
         let maxOffset = max(0, stripContentWidth - stripContainerWidth)
         let target = min(max(stripOffset + delta, 0), maxOffset)
         withAnimation(.easeOut(duration: 0.3)) {
@@ -139,6 +139,9 @@ struct SeasonSelector: View {
             }
         }
         .onAppear { proxy.scrollTo(current.number, anchor: .center) }
+        #if os(tvOS)
+        strip
+        #elseif true
         if #available(iOS 18, *) {
             strip
                 .scrollPosition(stripScrollBinding)
@@ -172,6 +175,7 @@ struct SeasonSelector: View {
         } else {
             strip
         }
+        #endif
     }
 
     private func seasonButton(_ choice: SeasonChoice) -> some View {

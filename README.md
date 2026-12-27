@@ -1,10 +1,11 @@
-# 红三方（Mac / iOS）
+# 红三方（Mac / iOS / Apple TV）
 
 > 本仓库是 [OOIUa/hongguo-ios](https://github.com/OOIUa/hongguo-ios)（有个果 iOS）的个人改版，基于上游 commit `d43e4ed`，按 **GPL-3.0-only** 分发，保留上游 LICENSE、第三方通知与归属链接。非官方客户端，与红果短剧及其运营方无隶属关系。Android 版在 [zgyi9023/hongguo-android](https://github.com/zgyi9023/hongguo-android)（上游 [OOIUa/hongguo-android](https://github.com/OOIUa/hongguo-android)）。
 
 ## 下载
 
 - **Mac 版（当前发布）**：[GitHub Releases 最新版](https://github.com/zgyi9023/hongguo-ios/releases/latest)，下载 `hongsanfang-mac-<版本>.zip`，解压把「红三方.app」拖进「应用程序」。macOS 13+，Apple Silicon 验证。
+- **Apple TV 版（tvOS 17+）**：[GitHub Releases](https://github.com/zgyi9023/hongguo-ios/releases) 下载 `hongsanfang-tvos-<版本>.ipa`（未签名），用 atvloadly 等侧载工具签名安装；免费 Apple ID 签名 7 天有效，atvloadly 常开可自动续签（每台设备最多 3 个侧载 App）。顶部 Tab：推荐轮播（上下键切剧、静音预览、确认播放）/ 发现 / 搜索 / 排行 / 片单（手动同步按钮）/ 我的（扫码登录、自动同步开关、弹幕设置）；播放页左右快进退 10 秒、上下切集、选集面板带已看标记、弹幕/倍速/清晰度。离线下载在 tvOS 不提供，观看记录靠云端自动同步。
 - **iOS 版：暂未发布。** 代码路径保留（与 Mac 共用源码），发布前应用内更新检查指向本仓库、暂无 iOS 清单时会优雅报错；全能签源 `distribution/source.json` 为占位、暂无条目。
 
 ### Mac 安装说明
@@ -31,6 +32,7 @@ xattr -dr com.apple.quarantine /Applications/红三方.app
 - Mac 桌面化第二期（0.3.0）：找剧页顶部常驻搜索（回车搜索、Esc 清空）+ 类型/全部筛选组横条 + 海报墙（窗口自适应列数、悬停放大与播放钮、已看进度角标、海报按卡片尺寸降采样解码）；搜索结果海报墙；排行榜双列榜单；新剧/收藏/历史桌面网格，收藏历史右键菜单（继续播放/详情/移除）；片单去掉手机滑动分页；下载页卡片网格（整剧卡片+集数按钮、右键删单集）；详情页双栏比例优化（左信息栏含播放钮、右选季选集，Esc/⌘[ 返回，窄窗单栏）；我的/设置限宽居中。
 - 编码探查（0.3.0 附带结论）：游客下 Android/TV/iOS 设备画像、device_level 1/3、fallback 地址全部 codec_type 变体（0/1/2/3/4、force_codec=h264）均无 H.264 档，服务端只下发 HEVC（bytevc1/h265，低档部分为不可解码 bytevc2）；最高档 1080p 码率约 0.56–0.61Mbps，自动已选可得最高档，清晰度上限在服务端码率。DEBUG 构建保留档位探针（HONGSANFANG_DEBUG_CODEC_PROBE）。
 - 画面锐化（0.3.1，Mac）：播放页清晰度菜单与设置页「画质与倍速」新增锐化滑杆 0–100，默认 35、记住设置，0 为关闭走原生画面零额外开销。实现为 AVPlayerItemVideoOutput 取 NV12 帧 + Metal luma unsharp-mask shader（BT.709 转 RGB、Retina 物理像素、弹幕仍在最上层）；进画中画/后台听剧自动回退原生层。服务端码率上限不变，锐化只提升边缘细节，过高会放大噪点。
+- Apple TV 完整版（tvOS 0.1.0）：同仓新增 appletvos 平台与焦点引擎 UI（推荐轮播/发现/搜索/排行/片单/我的/播放页遥控语义），扫码登录，自动同步默认开可关+手动同步按钮，分层图标与 Top Shelf；WebKit 官网登录、通知提醒、DLNA 投屏、离线下载在 tvOS 条件编译关闭。
 - 播放记录自动同步（0.3.3，Mac）：此前进度上报默认关闭、进片单/历史页不拉云端，跨设备记录容易对不上。改为自动同步默认开启（播放中/暂停/退出上报，启动/回前台/进片单与历史页自动拉取合并，联网恢复重试失败同步），设置中「自动同步播放记录」可手动关闭（关闭后不上报不拉取、本地记录照常），历史页新增「手动同步」按钮显示同步中/上次同步时间/失败重试，关闭状态下仍可单次触发。
 - 推荐 feed 操作按钮移位（0.3.2，Mac）：收藏/评论/选集从画面右侧竖排移到画面左下角横排胶囊（半透明深底+描边、悬停加深），贴合视频画面左缘、位于标题与「立即播放」之间不遮挡；iOS 保持右侧竖栏，播放页下方选集/评论区不变。
 - 已知限制：鼠标手势/键盘/全屏需真机手感验证；清晰度上限取决于服务端下发档位。

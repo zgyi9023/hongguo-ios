@@ -338,6 +338,9 @@ struct EpisodeCommentsDrawer<Content: View>: View {
     }
 
     private var dismissDrag: some Gesture {
+        #if os(tvOS)
+        TapGesture()
+        #else
         DragGesture(minimumDistance: 8, coordinateSpace: .global)
             .updating($dragOffset) { value, offset, _ in
                 offset = canClose ? dismissalDistance(value.translation) : 0
@@ -349,6 +352,7 @@ struct EpisodeCommentsDrawer<Content: View>: View {
                 closingOffset = travel
                 onClose()
             }
+        #endif
     }
 
     private func dismissalDistance(_ travel: CGSize) -> CGFloat {
@@ -364,7 +368,7 @@ struct EpisodeCommentsLoadFailure: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            Text(message).multilineTextAlignment(.center).textSelection(.enabled)
+            Text(message).multilineTextAlignment(.center).hgTextSelectionEnabled()
                 .font(.footnote).foregroundStyle(EpisodeCommentsColors.muted)
             Button(action: onRetry) { Text("重新加载").frame(minHeight: 44) }
         }

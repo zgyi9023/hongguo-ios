@@ -211,8 +211,8 @@ private struct ChannelOrderSheet: View {
                     }
                 } footer: { Text("打开片单时，默认显示排在第一位的频道。") }
             }
-            .scrollContentBackground(.hidden).background(model.appearance.background)
-            .navigationTitle("频道排序").navigationBarTitleDisplayMode(.inline)
+            .hgHiddenScrollBackground().background(model.appearance.background)
+            .navigationTitle("频道排序").hgInlineNavigationTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -378,7 +378,7 @@ struct PlayHistoryView: View {
                 LibraryGrid(favorites: false, owner: showsAccount ? account.historyOwner : nil, editing: $editing)
             }.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 20)
         }
-        .appBackground(model.appearance).navigationTitle("播放历史").navigationBarTitleDisplayMode(.inline).secondaryPage()
+        .appBackground(model.appearance).navigationTitle("播放历史").hgInlineNavigationTitle().secondaryPage()
         .toolbar { ToolbarItem(placement: .topBarTrailing) {
             HStack(spacing: 12) {
                 HistorySyncButton()
@@ -400,7 +400,7 @@ struct FavoritesView: View {
             LibraryGrid(favorites: true, owner: account.historyOwner, editing: $editing).padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 20)
         }
         .refreshable { if account.authenticated { await account.refresh() } }
-        .appBackground(model.appearance).navigationTitle("我的收藏").navigationBarTitleDisplayMode(.inline).secondaryPage()
+        .appBackground(model.appearance).navigationTitle("我的收藏").hgInlineNavigationTitle().secondaryPage()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 HStack(spacing: 12) {

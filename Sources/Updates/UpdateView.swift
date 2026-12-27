@@ -62,8 +62,12 @@ struct UpdateView: View {
             Section {
                 ForEach([UpdateRoute.github, .ghProxy, .ghfast]) { route in
                     Button {
+                        #if os(tvOS)
+                        copyMessage = "Apple TV 不支持复制，请在手机或 Mac 上添加软件源。"
+                        #else
                         UIPasteboard.general.string = route.sourceURL.absoluteString
                         copyMessage = "已复制\(route.title)软件源地址，可在全能签中手动添加。"
+                        #endif
                     } label: {
                         HStack(alignment: .top, spacing: 12) {
                             VStack(alignment: .leading, spacing: 5) {
@@ -78,8 +82,8 @@ struct UpdateView: View {
                 Text("复制地址后在全能签的软件源管理中添加。软件源与应用内下载都需要由你自行签名安装。")
             }
         }
-        .scrollContentBackground(.hidden).appBackground(model.appearance).tint(model.appearance.accent)
-        .navigationTitle("检查更新").navigationBarTitleDisplayMode(.inline).secondaryPage()
+        .hgHiddenScrollBackground().appBackground(model.appearance).tint(model.appearance.accent)
+        .navigationTitle("检查更新").hgInlineNavigationTitle().secondaryPage()
         .sheet(item: $sharing) { UpdateShareSheet(file: $0.file) }
         .alert("软件源", isPresented: Binding(get: { copyMessage != nil }, set: { if !$0 { copyMessage = nil } })) {
             Button("好") { copyMessage = nil }
@@ -90,8 +94,15 @@ struct UpdateView: View {
 }
 
 private struct UpdateShareItem: Identifiable { let id = UUID(); let file: URL }
+#if os(tvOS)
+private struct UpdateShareSheet: View {
+    let file: URL
+    var body: some View { Text("Apple TV 不支持分享导出，请在 Mac 或手机上更新。").padding(60) }
+}
+#else
 private struct UpdateShareSheet: UIViewControllerRepresentable {
     let file: URL
     func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: [file], applicationActivities: nil) }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) { }
 }
+#endif

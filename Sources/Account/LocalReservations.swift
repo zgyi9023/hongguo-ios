@@ -86,10 +86,15 @@ final class LocalReservations: NSObject, ObservableObject {
     private func cancelReminders(for records: [DeviceReservation]) {
         let ids = records.map { "reservation.\($0.token.uuidString)" }
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
+        #if !os(tvOS)
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
+        #endif
     }
 
     private func notify(_ item: DeviceReservation) async {
+        #if os(tvOS)
+        return // tvOS 不弹通知，预约只在片单内显示
+        #else
         guard remindersEnabled, entries.contains(where: { $0.token == item.token && $0.online }) else { return }
         let content = UNMutableNotificationContent()
         content.title = "预约的新剧已上线"
@@ -99,6 +104,7 @@ final class LocalReservations: NSObject, ObservableObject {
         do { try await UNUserNotificationCenter.current().add(request) }
         catch { message = "新剧已上线，未能发送提醒。请检查系统通知权限。" }
         if !remindersEnabled || !entries.contains(where: { $0.token == item.token }) { cancelReminders(for: [item]) }
+        #endif
     }
 
     func refresh(manual: Bool = false) async {
@@ -119,6 +125,7 @@ final class LocalReservations: NSObject, ObservableObject {
                 Task { await refresh(manual: force) }
             }
         }
+        #if !os(tvOS)
         if remindersEnabled {
             let permission = await UNUserNotificationCenter.current().notificationSettings()
             if permission.authorizationStatus == .denied {
@@ -126,6 +133,7 @@ final class LocalReservations: NSObject, ObservableObject {
                 message = "系统通知已关闭，开启权限后可重新设置上线提醒。"
             }
         }
+        #endif
         let now = Date()
         let pending = entries.filter { !$0.online && (manual || $0.needsCheck(at: now)) }
             .sorted { ($0.checkedAt ?? .distantPast) < ($1.checkedAt ?? .distantPast) }
@@ -148,6 +156,7 @@ final class LocalReservations: NSObject, ObservableObject {
     }
 }
 
+#if !os(tvOS)
 extension LocalReservations: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
@@ -162,3 +171,4 @@ extension LocalReservations: UNUserNotificationCenterDelegate {
         completionHandler()
     }
 }
+#endif

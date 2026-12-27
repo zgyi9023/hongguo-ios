@@ -509,8 +509,30 @@ private struct DanmakuSliderRow: View {
                     .animation(isDragging ? nil : .spring(response: 0.24, dampingFraction: 0.82), value: safeSelected)
                 }
                 .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
+                .gesture(sliderGesture(usableWidth: usableWidth, thumbRadius: thumbRadius, lastIndex: lastIndex, safeSelected: safeSelected))
+            }
+            .frame(height: 26)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityValue(labels[safeSelected])
+            .accessibilityAdjustableAction { direction in
+                guard enabled else { return }
+                switch direction {
+                case .increment:
+                    if safeSelected < lastIndex { onSelect(safeSelected + 1) }
+                case .decrement:
+                    if safeSelected > 0 { onSelect(safeSelected - 1) }
+                @unknown default:
+                    break
+                }
+            }
+        }
+    }
+    private func sliderGesture(usableWidth: CGFloat, thumbRadius: CGFloat, lastIndex: Int, safeSelected: Int) -> some Gesture {
+        #if os(tvOS)
+        TapGesture()
+        #else
+        DragGesture(minimumDistance: 0)
                         .onChanged { value in
                             guard enabled else { return }
                             isDragging = true
@@ -532,25 +554,9 @@ private struct DanmakuSliderRow: View {
                                 onSelect(snapped)
                             }
                         }
-                )
-            }
-            .frame(height: 26)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(label)
-            .accessibilityValue(labels[safeSelected])
-            .accessibilityAdjustableAction { direction in
-                guard enabled else { return }
-                switch direction {
-                case .increment:
-                    if safeSelected < lastIndex { onSelect(safeSelected + 1) }
-                case .decrement:
-                    if safeSelected > 0 { onSelect(safeSelected - 1) }
-                @unknown default:
-                    break
-                }
-            }
-        }
+        #endif
     }
+
 }
 
 /// 底部行内分段胶囊（文字效果带实时预览，弹幕密度紧跟右侧或窄屏折行）。
@@ -629,6 +635,7 @@ private extension DanmakuSettings {
 }
 
 /// 弹幕开关的「弹」字形图标（带/不带设置齿轮），与 Android 的 DanmakuGlyph 同一形状语义。
+
 struct DanmakuGlyph: View {
     let enabled: Bool
     let tint: Color

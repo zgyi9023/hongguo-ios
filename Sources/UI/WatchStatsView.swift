@@ -59,7 +59,7 @@ struct WatchStatsView: View {
         .appBackground(model.appearance)
         .tint(model.appearance.accent)
         .navigationTitle("观看统计")
-        .navigationBarTitleDisplayMode(.inline)
+        .hgInlineNavigationTitle()
         .secondaryPage()
     }
 }

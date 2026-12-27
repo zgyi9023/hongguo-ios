@@ -154,7 +154,7 @@ struct DetailView: View {
                         .accessibilityAction(.escape) { showReviews = false }
                 }
             }
-        }.appBackground(model.appearance).navigationTitle("剧集详情").navigationBarTitleDisplayMode(.inline)
+        }.appBackground(model.appearance).navigationTitle("剧集详情").hgInlineNavigationTitle()
             #if targetEnvironment(macCatalyst)
             .background {
                 Group {
@@ -698,6 +698,9 @@ private struct PosterOriginalPreview: View {
 
     @ViewBuilder private func zoomablePoster(_ image: Image) -> some View {
         let poster = image.resizable().scaledToFit().scaleEffect(scale)
+        #if os(tvOS)
+        poster
+        #elseif true
         if #available(iOS 17, *) {
             poster.gesture(
                 MagnifyGesture()
@@ -711,6 +714,7 @@ private struct PosterOriginalPreview: View {
                     .onEnded { _ in lastScale = scale }
             )
         }
+        #endif
     }
 
     private func updateScale(_ magnification: CGFloat) {

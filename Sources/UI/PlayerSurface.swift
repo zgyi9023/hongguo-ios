@@ -201,7 +201,9 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
 
     private func setAutomaticPiP(_ enabled: Bool) {
         automaticPiPEnabled = enabled
+        #if !os(tvOS)
         pip?.canStartPictureInPictureAutomaticallyFromInline = enabled
+        #endif
         if enabled {
             _ = preparePiPController()
         } else if !pipStarting && !pipActive {
@@ -215,7 +217,9 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
         if let pip { return pip }
         guard pipSupported, let controller = AVPictureInPictureController(playerLayer: view.playerLayer) else { return nil }
         controller.delegate = self
+        #if !os(tvOS)
         controller.canStartPictureInPictureAutomaticallyFromInline = automaticPiPEnabled
+        #endif
         pip = controller
         pipObservation = controller.observe(\.isPictureInPicturePossible, options: [.new]) { [weak self] controller, _ in
             Task { @MainActor [weak controller] in
@@ -385,6 +389,22 @@ struct PlayerSurfaceView: UIViewRepresentable {
     }
 }
 
+#if os(tvOS)
+/// tvOS 固定横屏，无方向锁定；保留同名 API 让播放页代码不分叉。
+struct UIInterfaceOrientationMask: OptionSet, Equatable {
+    let rawValue: Int
+    static let portrait = UIInterfaceOrientationMask(rawValue: 1)
+    static let landscape = UIInterfaceOrientationMask(rawValue: 2)
+    static let allButUpsideDown = UIInterfaceOrientationMask(rawValue: 3)
+}
+@MainActor
+enum InterfaceOrientationLock {
+    static let free: UIInterfaceOrientationMask = .allButUpsideDown
+    private(set) static var mask: UIInterfaceOrientationMask = free
+    static func lock(_ mask: UIInterfaceOrientationMask, rotate: Bool) { self.mask = mask }
+}
+final class HongguoAppDelegate: NSObject, UIApplicationDelegate {}
+#else
 /// The app follows the phone's rotation except while the player locks it: 全屏观看 holds landscape, and leaving
 /// full screen holds portrait until the player closes.
 @MainActor
@@ -408,3 +428,4 @@ final class HongguoAppDelegate: NSObject, UIApplicationDelegate {
         MainActor.assumeIsolated { InterfaceOrientationLock.mask }
     }
 }
+#endif

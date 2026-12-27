@@ -361,6 +361,9 @@ struct PlaybackSpeedControls: View {
     }
 
     private func adjustmentGesture(in size: CGSize) -> some Gesture {
+        #if os(tvOS)
+        TapGesture()
+        #else
         // Once the ruler has moved, returning the finger to its origin must restore the initial rate.
         // A tap on the scale, on the other hand, selects the mark under the finger.
         DragGesture(minimumDistance: style == .ruler ? 4 : 0)
@@ -374,12 +377,14 @@ struct PlaybackSpeedControls: View {
                 guard style == .ruler, scenePhase == .active else { return }
                 commit(rulerRate(offset: tap.location.x - size.width / 2))
             })
+        #endif
     }
 
     private func rulerRate(offset: CGFloat) -> Float {
         clamp(speed + Float(offset / SpeedRuler.spacing) * PlaybackSpeed.step)
     }
 
+    #if !os(tvOS)
     private func rate(at gesture: DragGesture.Value, size: CGSize) -> Float? {
         let position: CGFloat
         switch style {
@@ -395,6 +400,8 @@ struct PlaybackSpeedControls: View {
         let range = PlaybackSpeed.range
         return clamp(range.lowerBound + Float(position) * (range.upperBound - range.lowerBound))
     }
+
+    #endif
 
     private func horizontalBar(size: CGSize) -> some View {
         let length = max(0, size.width - 24)

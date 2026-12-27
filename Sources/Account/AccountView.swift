@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
+#if !os(tvOS)
 import WebKit
+#endif
 
 /// Profile avatar; the placeholder stays while loading, without an avatar, or when the image fails.
 struct AccountAvatar<Placeholder: View>: View {
@@ -28,7 +30,7 @@ struct AccountView: View {
         Group {
             if account.authenticated { signedInPage } else { signedOutList }
         }
-        .navigationTitle("我的账号").navigationBarTitleDisplayMode(.inline).secondaryPage()
+        .navigationTitle("我的账号").hgInlineNavigationTitle().secondaryPage()
         .sheet(isPresented: $showLogin) { OfficialLoginSheet { cookie in
             showLogin = false
             Task { await account.importCookie(cookie) }
@@ -372,7 +374,7 @@ struct CookieImportSheet: View {
                 } footer: { Text("仅导入你本人的登录态。App 登录态需提供它对应的设备标识；所有来源仍需验证业务账号，非空 Cookie 不等于登录成功。") }
                 Button("在本机验证并加密保存") { completed(cookie,source,device,install); cookie = "" }
                     .disabled(cookie.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (source == "APP" && (device.isEmpty || install.isEmpty)))
-            }.navigationTitle("导入登录态").navigationBarTitleDisplayMode(.inline)
+            }.navigationTitle("导入登录态").hgInlineNavigationTitle()
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
         }
     }
@@ -532,7 +534,13 @@ private struct AccountLoginMethods: View {
     let completedPhone: (AccountCredentials) -> Void
     let completed: (String) -> Void
     @EnvironmentObject private var model: AppModel
-    @State private var method = LoginMethod.phone
+    @State private var method: LoginMethod = {
+        #if os(tvOS)
+        return .qr // 电视端扫码最方便，默认扫码
+        #else
+        return .phone
+        #endif
+    }()
     @State private var showVerification = false
     // Phone number and one-time code stay in view memory only.
     @State private var draft = PhoneDraft()
@@ -547,7 +555,15 @@ private struct AccountLoginMethods: View {
     var body: some View {
         Section {
             VStack(spacing: 16) {
-                Picker("登录方式", selection: $method) { ForEach(LoginMethod.allCases) { Text($0.rawValue).tag($0) } }
+                Picker("登录方式", selection: $method) {
+                    ForEach(LoginMethod.allCases.filter {
+                        #if os(tvOS)
+                        return $0 != .website // tvOS 无 WebKit
+                        #else
+                        return true
+                        #endif
+                    }) { Text($0.rawValue).tag($0) }
+                }
                     .pickerStyle(.segmented)
                     .onChange(of: method) { value in
                         login.cancel(); code = ""
@@ -561,6 +577,11 @@ private struct AccountLoginMethods: View {
                 if let message = login.message { Text(message).font(.footnote).foregroundStyle(model.appearance.accent).frame(maxWidth: .infinity, alignment: .leading) }
             }.padding(.vertical, 6).buttonStyle(.plain)
         }.disabled(disabled)
+            .onAppear {
+                #if os(tvOS)
+                if method == .qr { login.startQR(onSuccess: completed) }
+                #endif
+            }
             .onChange(of: login.busy) { busy in if !busy { resending = false; submitted = false } }
     }
 
@@ -677,7 +698,7 @@ private struct AccountLoginMethods: View {
                 }
             }
             .navigationTitle("选择区号")
-            .navigationBarTitleDisplayMode(.inline)
+            .hgInlineNavigationTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { showRegionPicker = false } } }
         }
     }
@@ -720,13 +741,29 @@ private struct AccountLoginMethods: View {
         HStack(spacing: 20) {
             Button(login.qrImage == nil ? "获取二维码" : "刷新二维码") { login.startQR(onSuccess: completed) }
                 .disabled(login.busy && login.qrImage == nil).foregroundStyle(model.appearance.accent)
+            #if !os(tvOS)
             if let image = login.qrImage {
                 ShareLink(item: Image(uiImage: image), preview: SharePreview("红果登录二维码", image: Image(uiImage: image))) { Text("保存或分享") }.foregroundStyle(model.appearance.accent)
             }
+            #endif
         }.font(.subheadline)
     }
 }
 
+#if os(tvOS)
+/// tvOS 无 WebKit：官网网页登录不可用，请用扫码或短信登录。
+private struct OfficialLoginSheet: View {
+    let completed: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(spacing: 24) {
+            Text("Apple TV 不支持官网网页登录").font(.title3.bold())
+            Text("请返回使用扫码登录或短信验证码登录。").foregroundStyle(.secondary)
+            Button("返回") { dismiss() }
+        }.padding(60)
+    }
+}
+#else
 private struct OfficialLoginSheet: View {
     let completed: (String) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -741,7 +778,7 @@ private struct OfficialLoginSheet: View {
                 Button("打开官网登录窗口") { browser.openLogin() }
                     .buttonStyle(.borderedProminent).tint(.orange).padding()
             }
-            .navigationTitle("红果官网登录").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("红果官网登录").hgInlineNavigationTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { browser.close(); dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("完成登录") { browser.finish(completed) } }
@@ -834,3 +871,4 @@ private struct OfficialWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView { browser.webView }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
+#endif

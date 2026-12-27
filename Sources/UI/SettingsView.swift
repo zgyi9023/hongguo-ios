@@ -124,14 +124,14 @@ struct SettingsView: View {
                 .accessibilityIdentifier("settings.storage")
             }
         }
-        .scrollContentBackground(.hidden)
+        .hgHiddenScrollBackground()
         #if targetEnvironment(macCatalyst)
         .frame(maxWidth: 880).frame(maxWidth: .infinity)
         #endif
         .appBackground(model.appearance)
         .tint(model.appearance.accent)
         .navigationTitle("软件设置")
-        .navigationBarTitleDisplayMode(.inline)
+        .hgInlineNavigationTitle()
         .secondaryPage()
         .task { await refreshCacheSize() }
         .onAppear { Task { await refreshCacheSize() } }
@@ -255,11 +255,11 @@ struct AppearanceSettingsView: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
+        .hgHiddenScrollBackground()
         .appBackground(model.appearance)
         .tint(model.appearance.accent)
         .navigationTitle("外观设置")
-        .navigationBarTitleDisplayMode(.inline)
+        .hgInlineNavigationTitle()
         .secondaryPage()
     }
 }
@@ -544,11 +544,11 @@ struct PlaybackSettingsView: View {
                 Text("左侧、中间、右侧可分别设置。在设为「切换剧集」的区域，上滑播放下一集，下滑播放上一集。竖屏始终支持上下滑切集。长按可临时加速，长按后左右拖动可调节进度。")
             }
         }
-        .scrollContentBackground(.hidden)
+        .hgHiddenScrollBackground()
         .appBackground(model.appearance)
         .tint(model.appearance.accent)
         .navigationTitle("播放设置")
-        .navigationBarTitleDisplayMode(.inline)
+        .hgInlineNavigationTitle()
         .secondaryPage()
     }
 }
@@ -861,11 +861,11 @@ struct AccountSettingsView: View {
                 Text("观看历史与收藏会在登录后自动合并展示。自动同步默认开启，可在上方关闭。账号凭据经加密保存在本机，退出不会删除未登录时的记录。")
             }
         }
-        .scrollContentBackground(.hidden)
+        .hgHiddenScrollBackground()
         .appBackground(model.appearance)
         .tint(model.appearance.accent)
         .navigationTitle("账号设置")
-        .navigationBarTitleDisplayMode(.inline)
+        .hgInlineNavigationTitle()
         .secondaryPage()
         .navigationDestination(isPresented: $openHistory) {
             PlayHistoryView()
@@ -1057,11 +1057,11 @@ struct StorageSettingsView: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
+        .hgHiddenScrollBackground()
         .appBackground(model.appearance)
         .tint(model.appearance.accent)
         .navigationTitle("存储设置")
-        .navigationBarTitleDisplayMode(.inline)
+        .hgInlineNavigationTitle()
         .secondaryPage()
         .alert("清空观看统计？", isPresented: $confirmClearStats) {
             Button("取消", role: .cancel) {}

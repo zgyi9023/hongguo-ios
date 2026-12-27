@@ -1,0 +1,842 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#if os(tvOS)
+import SwiftUI
+import AVFoundation
+
+// MARK: - Apple TV (tvOS) shell
+//
+// 红三方 tvOS 完整版：顶部 Tab + 焦点引擎。逻辑层（DramaAPI / AppModel /
+// LibraryStore / AccountService / PlayerSession / 弹幕）与 iOS、Mac 共用；
+// 离线下载在 tvOS 不提供（本地存储不可靠），历史靠云端自动同步。
+
+struct TVRootView: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var tab: Int = {
+        #if DEBUG
+        if let raw = ProcessInfo.processInfo.environment["HONGSANFANG_TV_TAB"], let value = Int(raw) {
+            return min(max(value, 0), 5)
+        }
+        #endif
+        return 0
+    }()
+
+    var body: some View {
+        TabView(selection: $tab) {
+            TVRecommendView()
+                .tabItem { Label("推荐", systemImage: "play.rectangle.fill") }.tag(0)
+            NavigationStack { TVDiscoverView() }
+                .tabItem { Label("发现", systemImage: "magnifyingglass") }.tag(1)
+            NavigationStack { TVSearchView() }
+                .tabItem { Label("搜索", systemImage: "text.magnifyingglass") }.tag(2)
+            NavigationStack { TVRankView() }
+                .tabItem { Label("排行", systemImage: "chart.bar.fill") }.tag(3)
+            NavigationStack { TVLibraryView() }
+                .tabItem { Label("片单", systemImage: "clock.arrow.circlepath") }.tag(4)
+            NavigationStack { TVMyView() }
+                .tabItem { Label("我的", systemImage: "person.crop.circle") }.tag(5)
+        }
+        .tint(Color(hex: 0xF08058))
+    }
+}
+
+// MARK: Shared bits
+
+private struct TVPosterCard: View {
+    let drama: Drama
+    var width: CGFloat = 220
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            PosterView(drama: drama).frame(width: width)
+            Text(drama.title).font(.headline).lineLimit(2)
+                .frame(width: width, alignment: .leading)
+            if drama.episodeCount > 0 {
+                Text("全 \(drama.episodeCount) 集").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+private struct TVDramaGrid: View {
+    let dramas: [Drama]
+    var onAppearLast: (() -> Void)? = nil
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 48)], spacing: 48) {
+            ForEach(dramas) { drama in
+                NavigationLink { DetailView(drama: drama) } label: { TVPosterCard(drama: drama) }
+                    .buttonStyle(.card)
+                    .onAppear { if drama.id == dramas.last?.id { onAppearLast?() } }
+            }
+        }
+        .padding(.horizontal, 60).padding(.vertical, 40)
+    }
+}
+
+private struct TVChipRow: View {
+    let items: [(id: String, label: String)]
+    @Binding var selection: String
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 24) {
+                ForEach(items, id: \.id) { item in
+                    Button(item.label) { selection = item.id }
+                        .buttonStyle(.bordered)
+                        .tint(selection == item.id ? Color(hex: 0xC94426) : .gray)
+                }
+            }
+            .padding(.horizontal, 60).padding(.vertical, 16)
+        }
+    }
+}
+
+private struct TVLoadingState: View {
+    let loading: Bool
+    let error: String?
+    let empty: Bool
+    let retry: () -> Void
+    var body: some View {
+        if loading {
+            ProgressView("正在加载…").padding(60)
+        } else if let error {
+            VStack(spacing: 24) {
+                Text(error).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button("重新加载", action: retry)
+            }.padding(60)
+        } else if empty {
+            Text("暂无内容").foregroundStyle(.secondary).padding(60)
+        }
+    }
+}
+
+// MARK: 推荐轮播
+
+/// Muted autoplay preview layer for the carousel (FeedPreview owns decoding).
+private struct TVPreviewLayer: UIViewRepresentable {
+    let player: AVQueuePlayer?
+    func makeUIView(context: Context) -> PlayerLayerHost { PlayerLayerHost() }
+    func updateUIView(_ view: PlayerLayerHost, context: Context) {
+        view.playerLayer.player = player
+        view.playerLayer.videoGravity = .resizeAspect
+    }
+}
+
+private struct TVRecommendView: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var library: LibraryStore
+    @StateObject private var loader = CatalogLoader()
+    @StateObject private var preview = FeedPreview(library: .shared)
+    @State private var index = 0
+    @FocusState private var focus: String?
+    @State private var debugDetail: Drama?
+
+    private var current: Drama? {
+        loader.dramas.indices.contains(index) ? loader.dramas[index] : nil
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let drama = current {
+                HStack(spacing: 0) {
+                    infoPanel(drama).frame(width: 760)
+                    ZStack {
+                        AsyncImage(url: URL(string: drama.coverURL)) { phase in
+                            if let image = phase.image {
+                                image.resizable().scaledToFill()
+                            } else { Color(white: 0.12) }
+                        }
+                        if preview.dramaID == drama.id, preview.rendered {
+                            TVPreviewLayer(player: preview.player)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                }
+                .ignoresSafeArea()
+            } else {
+                TVLoadingState(loading: loader.isLoading, error: loader.error,
+                               empty: !loader.isLoading) { load(reset: true) }
+            }
+        }
+        .onMoveCommand { direction in
+            switch direction {
+            case .up: step(-1)
+            case .down: step(1)
+            default: break
+            }
+        }
+        .onPlayPauseCommand { if let drama = current { model.play(drama) } }
+        .task { if loader.dramas.isEmpty { load(reset: true) } }
+        #if DEBUG
+        .task {
+            // Headless verification: HONGSANFANG_TV_AUTOPLAY=1 opens the first drama.
+            guard ProcessInfo.processInfo.environment["HONGSANFANG_TV_AUTOPLAY"] == "1" else { return }
+            for _ in 0..<30 {
+                if let drama = current { model.play(drama); return }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+        #endif
+        .onChange(of: index) { _ in syncPreview() }
+        .onChange(of: loader.dramas.count) { _ in syncPreview() }
+        .onChange(of: model.playback?.id) { id in
+            if id == nil { syncPreview() } else { preview.stop() }
+        }
+        .onDisappear { preview.stop() }
+        #if DEBUG
+        .fullScreenCover(item: $debugDetail) { drama in
+            NavigationStack { DetailView(drama: drama) }
+        }
+        .task {
+            guard ProcessInfo.processInfo.environment["HONGSANFANG_TV_DETAIL"] == "1" else { return }
+            for _ in 0..<30 {
+                if let drama = current { debugDetail = drama; return }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+        #endif
+    }
+
+    private func infoPanel(_ drama: Drama) -> some View {
+        VStack(alignment: .leading, spacing: 28) {
+            Spacer()
+            Text("\(index + 1) / \(loader.dramas.count)")
+                .font(.headline).foregroundStyle(.white.opacity(0.55))
+            Text(drama.title).font(.system(size: 54, weight: .bold))
+                .foregroundStyle(.white).lineLimit(3)
+            if drama.episodeCount > 0 {
+                Text("全 \(drama.episodeCount) 集")
+                    .font(.title3).foregroundStyle(Color(hex: 0xF08058))
+            }
+            if !drama.summary.isEmpty {
+                Text(drama.summary).font(.body).foregroundStyle(.white.opacity(0.72))
+                    .lineLimit(4)
+            }
+            HStack(spacing: 24) {
+                Button {
+                    model.play(drama)
+                } label: {
+                    Label("立即播放", systemImage: "play.fill").font(.title3.bold()).lineLimit(1).fixedSize()
+                }
+                .buttonStyle(.borderedProminent).tint(Color(hex: 0xC94426))
+                .focused($focus, equals: "play")
+                NavigationLink { DetailView(drama: drama) } label: {
+                    Label("选集", systemImage: "square.grid.2x2").font(.title3).lineLimit(1).fixedSize()
+                }
+                .buttonStyle(.bordered)
+                Button {
+                    model.toggleFavorite(drama)
+                } label: {
+                    Label(model.isFavorite(drama) ? "已收藏" : "收藏",
+                          systemImage: model.isFavorite(drama) ? "star.fill" : "star")
+                        .font(.title3).lineLimit(1).fixedSize()
+                }
+                .buttonStyle(.bordered)
+            }
+            HStack(spacing: 24) {
+                Button { step(-1) } label: { Label("上一部", systemImage: "chevron.up") }
+                    .buttonStyle(.bordered).disabled(index == 0)
+                Button { step(1) } label: { Label("下一部", systemImage: "chevron.down") }
+                    .buttonStyle(.bordered)
+                Button { load(reset: true) } label: { Label("换一批", systemImage: "arrow.clockwise") }
+                    .buttonStyle(.bordered)
+            }
+            Text("上下键切剧 · 确认播放")
+                .font(.caption).foregroundStyle(.white.opacity(0.45))
+            Spacer()
+        }
+        .padding(.horizontal, 70)
+        .frame(maxHeight: .infinity)
+        .background(Color(hex: 0x101114))
+    }
+
+    private func step(_ delta: Int) {
+        let next = index + delta
+        guard loader.dramas.indices.contains(next) else {
+            if delta > 0 { load() }
+            return
+        }
+        index = next
+        if next >= loader.dramas.count - 3 { load() }
+    }
+
+    private func load(reset: Bool = false) {
+        if reset { index = 0 }
+        loader.load(reset: reset) { offset in
+            try await DramaAPI.shared.home(feed: "recommend", offset: offset)
+        }
+    }
+
+    private func syncPreview() {
+        guard model.playback == nil, let drama = current else { return }
+        preview.play(drama, resume: model.progress(for: drama.id))
+        preview.player?.isMuted = true
+    }
+}
+
+// MARK: 发现
+
+private struct TVDiscoverView: View {
+    @StateObject private var loader = CatalogLoader()
+    @State private var genre = "short_play"
+    @State private var sort = "hot_score"
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                TVChipRow(items: [("short_play", "短剧"), ("comic_series", "漫剧"), ("ai_series", "AI 剧")],
+                          selection: $genre)
+                TVChipRow(items: [("hot_score", "最热"), ("online_time", "最新上架")],
+                          selection: $sort)
+                if loader.dramas.isEmpty {
+                    TVLoadingState(loading: loader.isLoading, error: loader.error,
+                                   empty: !loader.isLoading) { load(reset: true) }
+                        .frame(maxWidth: .infinity)
+                } else {
+                    TVDramaGrid(dramas: loader.dramas) { load() }
+                }
+            }
+        }
+        .navigationTitle("发现")
+        .task { if loader.dramas.isEmpty { load(reset: true) } }
+        .onChange(of: genre) { _ in load(reset: true) }
+        .onChange(of: sort) { _ in load(reset: true) }
+    }
+
+    private func load(reset: Bool = false) {
+        let genre = genre, sort = sort
+        loader.load(reset: reset) { offset in
+            try await DramaAPI.shared.browse(genre: genre, filters: ["sort": sort], offset: offset)
+        }
+    }
+}
+
+// MARK: 搜索
+
+private struct TVSearchView: View {
+    @StateObject private var loader = CatalogLoader()
+    @State private var query = ""
+    @State private var submitted = ""
+    @State private var suggestions: [String] = []
+    @AppStorage("tvSearchHistory") private var historyRaw = ""
+    private var history: [String] {
+        historyRaw.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                HStack(spacing: 24) {
+                    TextField("输入剧名或关键词（支持拼音）", text: $query)
+                        .font(.title3)
+                        .onSubmit { submit(query) }
+                    Button("搜索") { submit(query) }
+                        .buttonStyle(.borderedProminent).tint(Color(hex: 0xC94426))
+                        .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                .padding(.horizontal, 60).padding(.top, 40)
+
+                if !suggestions.isEmpty {
+                    TVChipRow(items: suggestions.map { ($0, $0) },
+                              selection: Binding(get: { submitted }, set: { submit($0) }))
+                }
+                if submitted.isEmpty, !history.isEmpty {
+                    Text("搜索历史").font(.title3.bold()).padding(.horizontal, 60)
+                    TVChipRow(items: history.map { ($0, $0) },
+                              selection: Binding(get: { submitted }, set: { query = $0; submit($0) }))
+                    Button("清空历史", role: .destructive) { historyRaw = "" }
+                        .padding(.horizontal, 60)
+                }
+
+                if !submitted.isEmpty {
+                    if loader.dramas.isEmpty {
+                        TVLoadingState(loading: loader.isLoading, error: loader.error,
+                                       empty: !loader.isLoading) { load(reset: true) }
+                            .frame(maxWidth: .infinity)
+                    } else {
+                        TVDramaGrid(dramas: loader.dramas) { load() }
+                    }
+                }
+            }
+        }
+        .navigationTitle("搜索")
+        .onChange(of: query) { value in
+            Task {
+                let trimmed = value.trimmingCharacters(in: .whitespaces)
+                suggestions = trimmed.isEmpty ? [] : ((try? await DramaAPI.shared.suggestions(query: trimmed)) ?? [])
+            }
+        }
+    }
+
+    private func submit(_ raw: String) {
+        let value = raw.trimmingCharacters(in: .whitespaces)
+        guard !value.isEmpty else { return }
+        submitted = value
+        var next = history.filter { $0 != value }
+        next.insert(value, at: 0)
+        historyRaw = next.prefix(12).joined(separator: "\n")
+        load(reset: true)
+    }
+
+    private func load(reset: Bool = false) {
+        let value = submitted
+        loader.load(reset: reset) { offset in
+            try await DramaAPI.shared.search(query: value, offset: offset)
+        }
+    }
+}
+
+// MARK: 排行
+
+private struct TVRankView: View {
+    @State private var board = RankBoard.all.rawValue
+    @State private var entries: [RankEntry] = []
+    @State private var page = 1
+    @State private var loading = false
+    @State private var error: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                TVChipRow(items: RankBoard.allCases.map { ($0.rawValue, $0.label) },
+                          selection: $board)
+                if entries.isEmpty {
+                    TVLoadingState(loading: loading, error: error, empty: !loading) {
+                        Task { await load(reset: true) }
+                    }.frame(maxWidth: .infinity)
+                } else {
+                    LazyVStack(spacing: 20) {
+                        ForEach(entries) { entry in
+                            NavigationLink { DetailView(drama: entry.drama) } label: {
+                                HStack(spacing: 32) {
+                                    Text("\(entry.rank)")
+                                        .font(.system(size: 44, weight: .bold))
+                                        .foregroundStyle(entry.rank <= 3 ? Color(hex: 0xF08058) : .secondary)
+                                        .frame(width: 90)
+                                    PosterView(drama: entry.drama).frame(width: 110)
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        Text(entry.drama.title).font(.title3.bold()).lineLimit(2)
+                                        if !entry.heat.isEmpty {
+                                            Text(entry.heat).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                        if entry.drama.episodeCount > 0 {
+                                            Text("全 \(entry.drama.episodeCount) 集")
+                                                .font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                }
+                                .padding(24)
+                            }
+                            .buttonStyle(.card)
+                            .onAppear { if entry.id == entries.last?.id { Task { await load() } } }
+                        }
+                    }
+                    .padding(.horizontal, 60).padding(.vertical, 32)
+                }
+            }
+        }
+        .navigationTitle("排行")
+        .task { if entries.isEmpty { await load(reset: true) } }
+        .onChange(of: board) { _ in Task { await load(reset: true) } }
+    }
+
+    private func load(reset: Bool = false) async {
+        guard !loading else { return }
+        if reset { page = 1; entries = [] }
+        loading = true; error = nil
+        defer { loading = false }
+        do {
+            let result = try await DramaAPI.shared.rank(
+                board: RankBoard(rawValue: board) ?? .all, page: page)
+            let known = Set(entries.map(\.id))
+            entries += result.entries.filter { !known.contains($0.id) }
+            page += 1
+        } catch {
+            if entries.isEmpty { self.error = friendlyError(error) }
+        }
+    }
+}
+
+// MARK: 片单（收藏 / 历史 + 手动同步）
+
+private struct TVLibraryView: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var account = AccountService.shared
+    @State private var section = "history"
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 32) {
+                    TVChipRow(items: [("history", "观看历史"), ("favorites", "我的收藏")],
+                              selection: $section)
+                    Spacer()
+                    syncButton
+                }
+                if let syncError = account.historySyncError {
+                    Text(syncError).foregroundStyle(.orange).padding(.horizontal, 60)
+                }
+                let entries = section == "history" ? model.visibleHistory : model.visibleFavorites
+                if entries.isEmpty {
+                    Text(section == "history" ? "暂无观看历史" : "暂无收藏")
+                        .foregroundStyle(.secondary).padding(60)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 48)], spacing: 48) {
+                        ForEach(entries) { entry in
+                            NavigationLink { DetailView(drama: entry.drama) } label: {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    PosterView(drama: entry.drama).frame(width: 220)
+                                    Text(entry.drama.title).font(.headline).lineLimit(2)
+                                        .frame(width: 220, alignment: .leading)
+                                    Text(entry.episodeIndex > 0 ? "看到第 \(entry.episodeIndex) 集" : "未开始")
+                                        .font(.caption).foregroundStyle(Color(hex: 0xF08058))
+                                }
+                            }
+                            .buttonStyle(.card)
+                        }
+                    }
+                    .padding(.horizontal, 60).padding(.vertical, 32)
+                }
+            }
+        }
+        .navigationTitle("片单")
+        .task { await account.autoSyncHistoryIfDue() }
+    }
+
+    private var syncButton: some View {
+        Button {
+            Task { await account.syncHistoryNow(manual: true) }
+        } label: {
+            if account.historySyncing {
+                Label("同步中…", systemImage: "arrow.triangle.2.circlepath")
+            } else if !account.authenticated {
+                Label("登录后同步", systemImage: "person.crop.circle.badge.questionmark")
+            } else if account.historySyncError != nil {
+                Label("同步失败 · 重试", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+            } else if let at = account.lastHistorySyncAt {
+                Label("上次同步 \(at.formatted(date: .omitted, time: .shortened))",
+                      systemImage: "checkmark.arrow.triangle.2.circlepath")
+            } else {
+                Label("手动同步", systemImage: "arrow.triangle.2.circlepath")
+            }
+        }
+        .buttonStyle(.bordered)
+        .disabled(account.historySyncing)
+        .padding(.trailing, 60)
+    }
+}
+
+// MARK: 我的
+
+private struct TVMyView: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var account = AccountService.shared
+    @State private var showAccount = false
+
+    var body: some View {
+        List {
+            Section("账号") {
+                NavigationLink(isActive: $showAccount) {
+                    AccountView()
+                } label: {
+                    Label(account.authenticated
+                          ? (account.nickname.isEmpty ? "已登录" : account.nickname)
+                          : "扫码登录红果账号",
+                          systemImage: "person.crop.circle")
+                }
+                if account.authenticated {
+                    Toggle("自动同步播放记录", isOn: $account.progressUploadsEnabled)
+                    Button {
+                        Task { await account.syncHistoryNow(manual: true) }
+                    } label: {
+                        Label(account.historySyncing ? "同步中…" : "手动同步观看记录",
+                              systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .disabled(account.historySyncing)
+                }
+            }
+            Section("弹幕") {
+                Toggle("显示弹幕", isOn: Binding(
+                    get: { model.danmaku.enabled },
+                    set: { var next = model.danmaku; next.enabled = $0; model.setDanmaku(next) }))
+                NavigationLink("弹幕设置") {
+                    DanmakuSettingsPanel(model: model)
+                }
+            }
+            Section("播放") {
+                Picker("倍速", selection: Binding(
+                    get: { model.speed },
+                    set: { model.speed = $0 })) {
+                    ForEach([Float(0.75), 1, 1.25, 1.5, 2], id: \.self) { rate in
+                        Text(PlaybackSpeed.label(rate)).tag(rate)
+                    }
+                }
+                Toggle("自动连播下一集", isOn: $model.autoNext)
+            }
+            Section("关于") {
+                LabeledContent("应用", value: "红三方 Apple TV 版")
+                LabeledContent("版本", value: UpdateService.shared.currentVersion)
+                Text("基于开源项目 OOIUa/hongguo-ios 二次开发，按 GPL-3.0 开源，改版源码同样公开。非官方客户端，与红果短剧及其运营方无隶属关系。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("我的")
+        #if DEBUG
+        .task {
+            if ProcessInfo.processInfo.environment["HONGSANFANG_TV_QR"] == "1" {
+                try? await Task.sleep(for: .seconds(1))
+                showAccount = true
+            }
+        }
+        #endif
+    }
+}
+
+// MARK: 播放页（遥控语义）
+
+struct TVPlayerView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @EnvironmentObject private var library: LibraryStore
+    @ObservedObject private var model: AppModel
+    @StateObject private var session: PlayerSession
+    @StateObject private var surface = PlayerSurface()
+    @State private var controlsVisible = true
+    @State private var episodesVisible: Bool = {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["HONGSANFANG_TV_EPISODES"] == "1"
+        #else
+        return false
+        #endif
+    }()
+    @State private var hideTask: Task<Void, Never>?
+    @FocusState private var focus: String?
+
+    init(request: PlaybackRequest, model: AppModel) {
+        self.model = model
+        _session = StateObject(wrappedValue: PlayerSession(request: request, app: model))
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            PlayerSurfaceView(surface: surface, aspectMode: .fit,
+                              sharpenAmount: 0, videoSize: session.videoSize)
+                .ignoresSafeArea()
+            if model.danmaku.enabled, session.duration > 0 {
+                GeometryReader { stage in
+                    let band = stage.size.height * 0.42
+                    DanmakuOverlay(seriesID: session.detail.drama.id,
+                                   episodeID: session.episode.id,
+                                   durationSeconds: session.duration,
+                                   player: session.player,
+                                   settings: model.danmaku,
+                                   bandHeight: band,
+                                   videoHeight: stage.size.height)
+                        .frame(height: band + 30)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .allowsHitTesting(false)
+                }
+                .ignoresSafeArea()
+            }
+            if session.buffering || session.preparing {
+                ProgressView().controlSize(.large)
+            }
+            if let error = session.error {
+                VStack(spacing: 24) {
+                    Text(error).foregroundStyle(.white).multilineTextAlignment(.center)
+                    Button("重试") { session.load(index: session.index) }
+                    Button("返回") { dismiss() }
+                }
+                .padding(60)
+                .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 24))
+            }
+            if controlsVisible && !episodesVisible {
+                controls.transition(.opacity)
+            }
+            if episodesVisible {
+                episodePanel.transition(.move(edge: .trailing))
+            }
+        }
+        .preferredColorScheme(.dark)
+        .focusable()
+        .focused($focus, equals: "stage")
+        .onMoveCommand { direction in
+            showControls()
+            switch direction {
+            case .left: session.seekBy(-10)
+            case .right: session.seekBy(10)
+            case .up: session.previous()
+            case .down: session.next()
+            default: break
+            }
+        }
+        .onPlayPauseCommand { session.toggle(); showControls() }
+        .onExitCommand {
+            if episodesVisible { episodesVisible = false; focus = "stage" }
+            else { dismiss() }
+        }
+        .task {
+            session.setSceneActive(scenePhase == .active)
+            surface.bind(session)
+            session.start()
+            focus = "stage"
+            showControls()
+        }
+        .onChange(of: scenePhase) { phase in
+            session.setSceneActive(phase == .active)
+            if phase == .background { session.suspend() }
+        }
+        .onDisappear {
+            hideTask?.cancel()
+            session.stop()
+            surface.unbind()
+        }
+    }
+
+    private var controls: some View {
+        VStack {
+            HStack(alignment: .top, spacing: 24) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(session.detail.drama.title).font(.title2.bold()).lineLimit(1)
+                    Text("第 \(session.episode.index) 集 / \(session.detail.episodeCountLabel())")
+                        .font(.headline).foregroundStyle(.white.opacity(0.7))
+                }
+                Spacer()
+                if let notice = session.qualityNotice ?? session.endMessage {
+                    Text(notice).font(.headline).foregroundStyle(.white.opacity(0.85))
+                }
+            }
+            Spacer()
+            VStack(spacing: 20) {
+                HStack(spacing: 20) {
+                    Text(clock(session.position)).font(.headline.monospacedDigit())
+                    ProgressView(value: session.duration > 0
+                                 ? min(max(session.position / session.duration, 0), 1) : 0)
+                        .tint(Color(hex: 0xF08058))
+                    Text(clock(session.duration)).font(.headline.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.65))
+                }
+                HStack(spacing: 28) {
+                    Button { session.previous() } label: {
+                        Label("上一集", systemImage: "backward.end.fill")
+                    }.disabled(session.index == 0)
+                    Button { session.toggle() } label: {
+                        Label(session.isPlaying ? "暂停" : "播放",
+                              systemImage: session.isPlaying ? "pause.fill" : "play.fill")
+                    }
+                    Button { session.next() } label: {
+                        Label("下一集", systemImage: "forward.end.fill")
+                    }.disabled(session.index + 1 >= session.detail.episodes.count)
+                    Button { session.seekBy(-10) } label: {
+                        Label("快退10秒", systemImage: "gobackward.10")
+                    }
+                    Button { session.seekBy(10) } label: {
+                        Label("快进10秒", systemImage: "goforward.10")
+                    }
+                    Button {
+                        episodesVisible = true
+                    } label: {
+                        Label("选集", systemImage: "square.grid.2x2")
+                    }
+                    Button {
+                        var next = model.danmaku
+                        next.enabled.toggle()
+                        model.setDanmaku(next)
+                    } label: {
+                        Label(model.danmaku.enabled ? "弹幕开" : "弹幕关",
+                              systemImage: "text.bubble")
+                    }
+                    Menu {
+                        ForEach([Float(0.75), 1, 1.25, 1.5, 2], id: \.self) { rate in
+                            Button(PlaybackSpeed.label(rate)) { session.setSpeed(rate) }
+                        }
+                    } label: {
+                        Label(PlaybackSpeed.label(model.speed), systemImage: "gauge.with.dots.needle.50percent")
+                    }
+                    Menu {
+                        ForEach(PlaybackQuality.options, id: \.self) { quality in
+                            Button(PlaybackQuality.label(quality)) { session.setQuality(quality) }
+                        }
+                    } label: {
+                        Label(session.qualityLabel, systemImage: "rectangle.on.rectangle")
+                    }
+                    Button { dismiss() } label: {
+                        Label("退出", systemImage: "xmark")
+                    }
+                }
+                .buttonStyle(.bordered)
+                Text("左右快进退 · 上下切集 · 播放键暂停 · 菜单键返回")
+                    .font(.caption).foregroundStyle(.white.opacity(0.5))
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 70).padding(.vertical, 48)
+        .background(
+            LinearGradient(colors: [.black.opacity(0.55), .clear, .clear, .black.opacity(0.72)],
+                           startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+        )
+    }
+
+    private var episodePanel: some View {
+        HStack(spacing: 0) {
+            Spacer()
+            VStack(alignment: .leading, spacing: 24) {
+                Text("选集").font(.title2.bold())
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 20)], spacing: 20) {
+                        ForEach(Array(session.detail.episodes.enumerated()), id: \.element.id) { offset, episode in
+                            let watched = model.progress(for: session.detail.drama.id)?.isWatched(episode.index) ?? false
+                            Button {
+                                session.go(to: offset)
+                                episodesVisible = false
+                                focus = "stage"
+                                showControls()
+                            } label: {
+                                VStack(spacing: 4) {
+                                    Text("\(episode.index)")
+                                        .font(.title3.bold())
+                                    if offset == session.index {
+                                        Text("播放中").font(.caption2)
+                                    } else if watched {
+                                        Label("已看", systemImage: "checkmark").font(.caption2)
+                                    }
+                                }
+                                .frame(minWidth: 92, minHeight: 72)
+                                .opacity(watched && offset != session.index ? 0.55 : 1)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(offset == session.index ? Color(hex: 0xC94426) : .gray)
+                        }
+                    }
+                }
+                Button("关闭选集") { episodesVisible = false; focus = "stage" }
+                    .buttonStyle(.bordered)
+            }
+            .padding(48)
+            .frame(width: 720)
+            .frame(maxHeight: .infinity)
+            .background(.black.opacity(0.88))
+        }
+        .foregroundStyle(.white)
+        .ignoresSafeArea()
+    }
+
+    private func showControls() {
+        controlsVisible = true
+        hideTask?.cancel()
+        hideTask = Task {
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled else { return }
+            if session.isPlaying && !episodesVisible { controlsVisible = false }
+        }
+    }
+
+    private func clock(_ seconds: Double) -> String {
+        let safe = max(0, Int(min(seconds, 86400)))
+        return String(format: "%02d:%02d", safe / 60, safe % 60)
+    }
+}
+#endif

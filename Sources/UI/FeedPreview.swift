@@ -546,3 +546,15 @@ struct FeedGestureView: UIViewRepresentable {
     }
 }
 #endif
+
+#if os(tvOS)
+import SwiftUI
+@MainActor enum Haptics { static func holdSpeedBegan() {} }
+/// tvOS 无触摸手势层：推荐轮播由 TVRootView 的遥控焦点驱动，此处仅占位保持编译。
+struct FeedGestureView: View {
+    var tap: () -> Void
+    var holdBegan: () -> Void
+    var holdEnded: () -> Void
+    var body: some View { Color.clear }
+}
+#endif

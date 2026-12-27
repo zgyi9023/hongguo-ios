@@ -116,9 +116,13 @@ struct EpisodeDownloadButton: View {
     let detail: DramaDetail
     @State private var shown = false
     var body: some View {
+        #if os(tvOS)
+        EmptyView() // tvOS 本地存储不可靠，不提供离线下载
+        #else
         Button { shown = true } label: { Label("下载", systemImage: "arrow.down.circle") }
             .accessibilityIdentifier("detail.download")
             .sheet(isPresented: $shown) { EpisodeDownloadPicker(detail: detail) }
+        #endif
     }
 }
 
@@ -194,7 +198,7 @@ private struct EpisodeDownloadPicker: View {
                 } label: {
                     Text("加入下载队列（\(selection.intersection(ids).count) 集）").frame(maxWidth: .infinity, minHeight: 35)
                 }.buttonStyle(.borderedProminent).disabled(selection.isDisjoint(with: ids)).accessibilityIdentifier("download.enqueue")
-            }.padding().navigationTitle("下载选集").navigationBarTitleDisplayMode(.inline)
+            }.padding().navigationTitle("下载选集").hgInlineNavigationTitle()
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
                 .onAppear { if detail.episodes.indices.contains(initial), ids.contains(detail.episodes[initial].id) { selection.insert(detail.episodes[initial].id) } }
         }.tint(.orange)
@@ -307,7 +311,7 @@ struct OfflineDownloadsView: View {
             .desktopPageWidth(1280)
         }
         .appBackground(app.appearance)
-        .navigationTitle("下载管理").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("下载管理").hgInlineNavigationTitle()
     }
     #endif
 
@@ -348,7 +352,7 @@ struct OfflineDownloadsView: View {
                                 Text(entry.definition + " · " + ByteCountFormatter.string(fromByteCount: entry.bytes, countStyle: .file))
                                     .font(.caption).foregroundStyle(.secondary)
                             }
-                        }.accessibilityIdentifier("download.play." + entry.id).swipeActions { Button("删除", role: .destructive) { removals = [entry] } }
+                        }.accessibilityIdentifier("download.play." + entry.id).hgSwipeDelete { removals = [entry] }
                     }
                 } header: {
                     HStack {
@@ -358,6 +362,6 @@ struct OfflineDownloadsView: View {
                     }
                 }
             }
-        }.navigationTitle("下载管理").navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle("下载管理").hgInlineNavigationTitle()
     }
 }

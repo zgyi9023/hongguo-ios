@@ -1,0 +1,50 @@
+{
+  "assets": [
+    {
+      "filename": "App Icon.imagestack",
+      "idiom": "tv",
+      "role": "primary-app-icon",
+      "scale": "1x",
+      "size": "400x240"
+    },
+    {
+      "filename": "App Icon@2x.imagestack",
+      "idiom": "tv",
+      "role": "primary-app-icon",
+      "scale": "2x",
+      "size": "400x240"
+    },
+    {
+      "filename": "Top Shelf Image.imagestack",
+      "idiom": "tv",
+      "role": "top-shelf-image",
+      "scale": "1x",
+      "size": "1920x720"
+    },
+    {
+      "filename": "Top Shelf Image@2x.imagestack",
+      "idiom": "tv",
+      "role": "top-shelf-image",
+      "scale": "2x",
+      "size": "1920x720"
+    },
+    {
+      "filename": "Top Shelf Image Wide.imagestack",
+      "idiom": "tv",
+      "role": "top-shelf-image-wide",
+      "scale": "1x",
+      "size": "2320x720"
+    },
+    {
+      "filename": "Top Shelf Image Wide@2x.imagestack",
+      "idiom": "tv",
+      "role": "top-shelf-image-wide",
+      "scale": "2x",
+      "size": "2320x720"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}
