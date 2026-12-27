@@ -11,6 +11,7 @@ import AVFoundation
 
 struct TVRootView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tab: Int = {
         #if DEBUG
         if let raw = ProcessInfo.processInfo.environment["HONGSANFANG_TV_TAB"], let value = Int(raw) {
@@ -38,6 +39,8 @@ struct TVRootView: View {
                 .tabItem { Label("我的", systemImage: "person.crop.circle") }.tag(6)
         }
         .tint(Color(hex: 0xF08058))
+        // Tab switches cross-fade instead of snapping (off with Reduce Motion).
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: tab)
     }
 }
 
@@ -736,7 +739,15 @@ struct TVPlayerView: View {
         #endif
     }()
     @State private var hideTask: Task<Void, Never>?
+    /// Which control-bar option panel is open ("speed"/"quality"/"sharpen").
+    /// A plain in-view panel, not SwiftUI Menu: session.position republishes
+    /// twice a second and rebuilds the controls, which made the system menu
+    /// panel flicker/re-present continuously while selecting.
+    @State private var menuPanel: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focus: String?
+    /// Apple-style panel motion; nil (instant) under Reduce Motion.
+    private var panelAnimation: Animation? { reduceMotion ? nil : .smooth(duration: 0.38) }
 
     init(request: PlaybackRequest, model: AppModel) {
         self.model = model
@@ -778,7 +789,7 @@ struct TVPlayerView: View {
                 .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 24))
             }
             if controlsVisible && !episodesVisible {
-                controls.transition(.opacity)
+                controls.transition(.opacity.combined(with: .offset(y: 24)))
             }
             if !focusMode && !episodesVisible {
                 // A real Button (not Color.clear + tap gesture) so the Siri
@@ -802,11 +813,16 @@ struct TVPlayerView: View {
             if episodesVisible {
                 episodePanel.transition(.move(edge: .trailing))
             }
+            if let menuPanel, controlsVisible, !episodesVisible {
+                optionPanel(menuPanel)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
         .preferredColorScheme(.dark)
         .onPlayPauseCommand { session.toggle(); showControls() }
         .onExitCommand {
-            if episodesVisible { episodesVisible = false; enterFocusMode() }
+            if menuPanel != nil { closeMenuPanel() }
+            else if episodesVisible { withAnimation(panelAnimation) { episodesVisible = false }; enterFocusMode() }
             else if focusMode { exitFocusMode() }
             else if controlsVisible { enterFocusMode() }
             else { dismiss() }
@@ -827,6 +843,10 @@ struct TVPlayerView: View {
             if ProcessInfo.processInfo.environment["HONGSANFANG_TV_CONTROLS"] == "1" {
                 try? await Task.sleep(for: .seconds(2))
                 enterFocusMode()
+                if let menu = ProcessInfo.processInfo.environment["HONGSANFANG_TV_MENU"] {
+                    try? await Task.sleep(for: .seconds(1))
+                    openMenuPanel(menu)
+                }
             }
             #endif
         }
@@ -885,7 +905,7 @@ struct TVPlayerView: View {
                         Label("快进", systemImage: "goforward.10")
                     }.focused($focus, equals: "ctl-forward")
                     Button {
-                        episodesVisible = true
+                        withAnimation(panelAnimation) { episodesVisible = true }
                         focusEpisodePanel()
                     } label: {
                         Label("选集", systemImage: "square.grid.2x2")
@@ -898,31 +918,13 @@ struct TVPlayerView: View {
                         Label(model.danmaku.enabled ? "弹幕开" : "弹幕关",
                               systemImage: "text.bubble")
                     }.focused($focus, equals: "ctl-danmaku")
-                    Menu {
-                        ForEach([Float(0.75), 1, 1.25, 1.5, 2], id: \.self) { rate in
-                            Button(PlaybackSpeed.label(rate)) { session.setSpeed(rate) }
-                        }
-                    } label: {
+                    Button { openMenuPanel("speed") } label: {
                         Label(PlaybackSpeed.label(model.speed), systemImage: "gauge.with.dots.needle.50percent")
                     }.focused($focus, equals: "ctl-speed")
-                    Menu {
-                        ForEach(PlaybackQuality.options, id: \.self) { quality in
-                            Button(PlaybackQuality.label(quality)) { session.setQuality(quality) }
-                        }
-                    } label: {
+                    Button { openMenuPanel("quality") } label: {
                         Label(session.qualityLabel, systemImage: "rectangle.on.rectangle")
                     }.focused($focus, equals: "ctl-quality")
-                    Menu {
-                        Button(model.sharpenEnabled ? "关闭画质提升" : "开启画质提升") {
-                            model.sharpenEnabled.toggle()
-                        }
-                        ForEach([(25.0, "弱"), (45.0, "适中"), (65.0, "强"), (85.0, "很强")], id: \.0) { value, name in
-                            Button("强度 · \(name)") {
-                                model.sharpenAmount = value
-                                model.sharpenEnabled = true
-                            }
-                        }
-                    } label: {
+                    Button { openMenuPanel("sharpen") } label: {
                         Label(model.sharpenEnabled ? "画质 · \(Int(model.sharpenAmount))" : "画质关",
                               systemImage: "wand.and.stars")
                     }.focused($focus, equals: "ctl-sharpen")
@@ -943,6 +945,86 @@ struct TVPlayerView: View {
         )
     }
 
+
+    /// Stable option panel for speed/quality/sharpen. Identity is fixed per
+    /// option index, so the 0.5s position republishes re-render in place
+    /// without dropping focus or re-presenting anything.
+    private func optionPanel(_ kind: String) -> some View {
+        let options: [(label: String, selected: Bool, action: () -> Void)] = {
+            switch kind {
+            case "speed":
+                return [Float(0.75), 1, 1.25, 1.5, 2].map { rate in
+                    (PlaybackSpeed.label(rate), model.speed == rate, { session.setSpeed(rate) })
+                }
+            case "quality":
+                return PlaybackQuality.options.map { quality in
+                    (PlaybackQuality.label(quality),
+                     PlaybackQuality.normalize(model.playbackQuality) == quality,
+                     { session.setQuality(quality) })
+                }
+            default:
+                var list: [(String, Bool, () -> Void)] = [
+                    (model.sharpenEnabled ? "关闭画质提升" : "开启画质提升", false,
+                     { model.sharpenEnabled.toggle() })
+                ]
+                for (value, name) in [(25.0, "弱"), (45.0, "适中"), (65.0, "强"), (85.0, "很强")] {
+                    list.append(("强度 · \(name)",
+                                 model.sharpenEnabled && model.sharpenAmount == value,
+                                 { model.sharpenAmount = value; model.sharpenEnabled = true }))
+                }
+                return list
+            }
+        }()
+        return VStack {
+            Spacer()
+            HStack {
+                Spacer()
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(options.enumerated()), id: \.offset) { index, option in
+                        Button {
+                            option.action()
+                            closeMenuPanel()
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: option.selected ? "checkmark" : "circle")
+                                    .opacity(option.selected ? 1 : 0.25)
+                                Text(option.label)
+                                Spacer(minLength: 0)
+                            }
+                            .frame(width: 340, alignment: .leading)
+                        }
+                        .buttonStyle(TVFocusButtonStyle(filled: true, horizontalPadding: 18, verticalPadding: 12))
+                        .focused($focus, equals: "menu-\(index)")
+                    }
+                }
+                .font(.system(size: 26, weight: .semibold))
+                .padding(20)
+                .background(.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 24))
+            }
+            .padding(.horizontal, TVLayout.horizontalMargin)
+            .padding(.bottom, 230)
+        }
+        .foregroundStyle(.white)
+    }
+
+    private func openMenuPanel(_ kind: String) {
+        hideTask?.cancel() // never auto-hide controls under an open panel
+        withAnimation(panelAnimation) { menuPanel = kind }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            if menuPanel == kind { focus = "menu-0" }
+        }
+    }
+    private func closeMenuPanel() {
+        let kind = menuPanel
+        withAnimation(panelAnimation) { menuPanel = nil }
+        scheduleHide()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            if menuPanel == nil, focusMode, !episodesVisible, let kind {
+                focus = "ctl-\(kind)"
+            }
+        }
+    }
+
     private var episodePanel: some View {
         HStack(spacing: 0) {
             Spacer()
@@ -954,7 +1036,7 @@ struct TVPlayerView: View {
                             let watched = model.progress(for: session.detail.drama.id)?.isWatched(episode.index) ?? false
                             Button {
                                 session.go(to: offset)
-                                episodesVisible = false
+                                withAnimation(panelAnimation) { episodesVisible = false }
                                 enterFocusMode()
                             } label: {
                                 VStack(spacing: 4) {
@@ -976,7 +1058,7 @@ struct TVPlayerView: View {
                         }
                     }
                 }
-                Button("关闭选集") { episodesVisible = false; enterFocusMode() }
+                Button("关闭选集") { withAnimation(panelAnimation) { episodesVisible = false }; enterFocusMode() }
                     .buttonStyle(TVFocusButtonStyle(filled: true))
                     .focused($focus, equals: "ep-close")
             }
@@ -990,7 +1072,7 @@ struct TVPlayerView: View {
     }
 
     private func enterFocusMode() {
-        controlsVisible = true
+        withAnimation(panelAnimation) { controlsVisible = true }
         focusMode = true
         scheduleHide()
         // Assign focus a beat after the stage layer leaves the tree,
@@ -1012,7 +1094,7 @@ struct TVPlayerView: View {
     }
     private func exitFocusMode() {
         focusMode = false
-        controlsVisible = false
+        withAnimation(panelAnimation) { controlsVisible = false }
         hideTask?.cancel()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
             if !focusMode && !episodesVisible { focus = "stage" }
@@ -1022,12 +1104,12 @@ struct TVPlayerView: View {
         hideTask?.cancel()
         hideTask = Task {
             try? await Task.sleep(for: .seconds(8))
-            guard !Task.isCancelled, session.isPlaying, !episodesVisible else { return }
+            guard !Task.isCancelled, session.isPlaying, !episodesVisible, menuPanel == nil else { return }
             exitFocusMode()
         }
     }
     private func showControls() {
-        controlsVisible = true
+        withAnimation(panelAnimation) { controlsVisible = true }
         scheduleHide()
     }
 

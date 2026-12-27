@@ -26,7 +26,7 @@ final class SharpenMetalView: UIView {
     /// detach the output and fall back to the native layer for good.
     var onFailure: (() -> Void)?
     /// tvOS extra: soft-threshold detail (avoid amplifying low-bitrate block
-    /// noise) plus a whisper of saturation. Off on Mac (unchanged look).
+    /// noise). No saturation tweak: sharpening must not shift color. Off on Mac.
     var enhanceColor = false { didSet { if enhanceColor != oldValue { needsRedraw = true } } }
 
     weak var player: AVPlayer?
@@ -51,7 +51,8 @@ final class SharpenMetalView: UIView {
     private struct Uniforms {
         var uvScaleOffset: SIMD4<Float>   // scale.x, scale.y, offset.x, offset.y
         var texelAmountRadius: SIMD4<Float> // texel.x, texel.y, amount, radiusTexels
-        var rotation: SIMD4<Float>        // cos, sin, formatMode (0 BGRA, 1 NV12 limited, 2 NV12 full), unused
+        var rotation: SIMD4<Float>        // cos, sin, formatMode (0 BGRA, 1 NV12 limited, 2 NV12 full), enhance
+        var colorMatrix: SIMD4<Float>     // Kr, Kb, unused, unused (from YCbCr matrix attachment)
     }
 
     init() {
@@ -160,7 +161,7 @@ final class SharpenMetalView: UIView {
         Float(min(max(amount, 0), 100) / 100) * 1.1
     }
 
-    private func uniforms(sourceWidth: Int, sourceHeight: Int, amount: Float, formatMode: Float) -> Uniforms {
+    private func uniforms(sourceWidth: Int, sourceHeight: Int, amount: Float, formatMode: Float, kr: Float, kb: Float) -> Uniforms {
         let viewAspect = bounds.height > 0 ? bounds.width / bounds.height : 1
         var videoAspect: CGFloat
         if videoSize.width > 0, videoSize.height > 0 {
@@ -187,7 +188,8 @@ final class SharpenMetalView: UIView {
         return Uniforms(
             uvScaleOffset: SIMD4(scale.x, scale.y, offset.x, offset.y),
             texelAmountRadius: SIMD4(1 / Float(max(sourceWidth, 1)), 1 / Float(max(sourceHeight, 1)), amount, 1.4),
-            rotation: SIMD4(Float(cos(angle)), Float(sin(angle)), formatMode, enhanceColor ? 1 : 0))
+            rotation: SIMD4(Float(cos(angle)), Float(sin(angle)), formatMode, enhanceColor ? 1 : 0),
+            colorMatrix: SIMD4(kr, kb, 0, 0))
     }
 
     private func render(_ buffer: CVPixelBuffer, amount: Float) {
@@ -209,8 +211,14 @@ final class SharpenMetalView: UIView {
         let width = CVPixelBufferGetWidth(buffer)
         let height = CVPixelBufferGetHeight(buffer)
         // NV12 straight from the decoder avoids a full-frame BGRA conversion;
-        // the shader does BT.709 YUV->RGB. BGRA stays as a fallback format.
+        // the shader does YUV->RGB per the buffer's matrix attachment. BGRA stays as a fallback format.
         let format = CVPixelBufferGetPixelFormatType(buffer)
+        // Honor the stream's YCbCr matrix instead of assuming BT.709.
+        var kr: Float = 0.2126, kb: Float = 0.0722 // BT.709 default
+        if let matrix = CVBufferCopyAttachment(buffer, kCVImageBufferYCbCrMatrixKey, nil) as? String {
+            if matrix == (kCVImageBufferYCbCrMatrix_ITU_R_601_4 as String) { kr = 0.299; kb = 0.114 }
+            else if matrix == (kCVImageBufferYCbCrMatrix_ITU_R_2020 as String) { kr = 0.2627; kb = 0.0593 }
+        }
         let formatMode: Float
         var planeTextures: [MTLTexture] = []
         var cvTextures: [CVMetalTexture] = []
@@ -246,7 +254,7 @@ final class SharpenMetalView: UIView {
         descriptor.colorAttachments[0].storeAction = .store
         guard let commandBuffer = queue.makeCommandBuffer(),
               let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: descriptor) else { return nil }
-        var uniforms = uniforms(sourceWidth: width, sourceHeight: height, amount: amount, formatMode: formatMode)
+        var uniforms = uniforms(sourceWidth: width, sourceHeight: height, amount: amount, formatMode: formatMode, kr: kr, kb: kb)
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentTexture(planeTextures[0], index: 0)
         encoder.setFragmentTexture(planeTextures.count > 1 ? planeTextures[1] : planeTextures[0], index: 1)
@@ -301,7 +309,7 @@ final class SharpenMetalView: UIView {
         let source = """
         #include <metal_stdlib>
         using namespace metal;
-        struct Uniforms { float4 uvScaleOffset; float4 texelAmountRadius; float4 rotation; };
+        struct Uniforms { float4 uvScaleOffset; float4 texelAmountRadius; float4 rotation; float4 colorMatrix; };
         struct VertexOut { float4 position [[position]]; float2 uv; };
         vertex VertexOut sharpenVertex(uint id [[vertex_id]]) {
             float2 pos = float2((id << 1) & 2, id & 2);
@@ -311,14 +319,25 @@ final class SharpenMetalView: UIView {
             return out;
         }
         float3 sampleFrame(texture2d<float> plane0, texture2d<float> plane1,
-                           sampler linearSampler, float2 uv, float formatMode) {
+                           sampler linearSampler, float2 uv, float formatMode,
+                           float kr, float kb) {
             if (formatMode < 0.5) { return plane0.sample(linearSampler, uv).rgb; }
             float y = plane0.sample(linearSampler, uv).r;
-            float2 cbcr = plane1.sample(linearSampler, uv).rg - 0.5;
-            float luma = formatMode > 1.5 ? y : 1.164383 * (y - 0.0625);
-            float r = luma + 1.5748 * cbcr.y;
-            float g = luma - 0.1873 * cbcr.x - 0.4681 * cbcr.y;
-            float b = luma + 1.8556 * cbcr.x;
+            float2 rg = plane1.sample(linearSampler, uv).rg;
+            float luma;
+            float2 cbcr;
+            if (formatMode > 1.5) { // full range
+                luma = y;
+                cbcr = rg - 128.0 / 255.0;
+            } else { // limited (video) range: expand luma AND chroma
+                luma = (y - 16.0 / 255.0) * (255.0 / 219.0);
+                cbcr = (rg - 128.0 / 255.0) * (255.0 / 224.0);
+            }
+            float kg = 1.0 - kr - kb;
+            float r = luma + 2.0 * (1.0 - kr) * cbcr.y;
+            float g = luma - 2.0 * (1.0 - kb) * kb / kg * cbcr.x
+                           - 2.0 * (1.0 - kr) * kr / kg * cbcr.y;
+            float b = luma + 2.0 * (1.0 - kb) * cbcr.x;
             return float3(r, g, b);
         }
         fragment float4 sharpenFragment(VertexOut in [[stage_in]],
@@ -333,30 +352,29 @@ final class SharpenMetalView: UIView {
             float2 centered = uv - 0.5;
             float2 rotated = float2(centered.x * u.rotation.x - centered.y * u.rotation.y,
                                     centered.x * u.rotation.y + centered.y * u.rotation.x) + 0.5;
-            float3 center = sampleFrame(frame, chroma, linearSampler, rotated, u.rotation.z);
+            float3 center = sampleFrame(frame, chroma, linearSampler, rotated, u.rotation.z, u.colorMatrix.x, u.colorMatrix.y);
             float amount = u.texelAmountRadius.z;
             if (amount <= 0.001) { return float4(center, 1.0); }
             float2 t = u.texelAmountRadius.xy * u.texelAmountRadius.w;
             float2 d = t * 0.75;
-            float3 blur = sampleFrame(frame, chroma, linearSampler, rotated + float2(t.x, 0), u.rotation.z)
-                        + sampleFrame(frame, chroma, linearSampler, rotated - float2(t.x, 0), u.rotation.z)
-                        + sampleFrame(frame, chroma, linearSampler, rotated + float2(0, t.y), u.rotation.z)
-                        + sampleFrame(frame, chroma, linearSampler, rotated - float2(0, t.y), u.rotation.z)
-                        + sampleFrame(frame, chroma, linearSampler, rotated + d, u.rotation.z)
-                        + sampleFrame(frame, chroma, linearSampler, rotated - d, u.rotation.z)
-                        + sampleFrame(frame, chroma, linearSampler, rotated + float2(d.x, -d.y), u.rotation.z)
-                        + sampleFrame(frame, chroma, linearSampler, rotated + float2(-d.x, d.y), u.rotation.z);
+            float3 blur = sampleFrame(frame, chroma, linearSampler, rotated + float2(t.x, 0), u.rotation.z, u.colorMatrix.x, u.colorMatrix.y)
+                        + sampleFrame(frame, chroma, linearSampler, rotated - float2(t.x, 0), u.rotation.z, u.colorMatrix.x, u.colorMatrix.y)
+                        + sampleFrame(frame, chroma, linearSampler, rotated + float2(0, t.y), u.rotation.z, u.colorMatrix.x, u.colorMatrix.y)
+                        + sampleFrame(frame, chroma, linearSampler, rotated - float2(0, t.y), u.rotation.z, u.colorMatrix.x, u.colorMatrix.y)
+                        + sampleFrame(frame, chroma, linearSampler, rotated + d, u.rotation.z, u.colorMatrix.x, u.colorMatrix.y)
+                        + sampleFrame(frame, chroma, linearSampler, rotated - d, u.rotation.z, u.colorMatrix.x, u.colorMatrix.y)
+                        + sampleFrame(frame, chroma, linearSampler, rotated + float2(d.x, -d.y), u.rotation.z, u.colorMatrix.x, u.colorMatrix.y)
+                        + sampleFrame(frame, chroma, linearSampler, rotated + float2(-d.x, d.y), u.rotation.z, u.colorMatrix.x, u.colorMatrix.y);
             blur /= 8.0;
-            float3 weights = float3(0.2126, 0.7152, 0.0722);
+            float3 weights = float3(u.colorMatrix.x, 1.0 - u.colorMatrix.x - u.colorMatrix.y, u.colorMatrix.y);
             float detail = dot(center, weights) - dot(blur, weights);
             float3 rgb = center + amount * detail;
             if (u.rotation.w > 0.5) {
                 // Recompute with soft-thresholded detail so flat-area block
-                // noise is not amplified, then +<=4% saturation (no hue shift).
+                // noise is not amplified. No saturation tweak: on/off must
+                // match in color, only edges get crisper.
                 float soft = sign(detail) * max(abs(detail) - 0.004, 0.0);
                 rgb = center + amount * soft;
-                float luma = dot(rgb, weights);
-                rgb = mix(float3(luma), rgb, 1.0 + 0.04 * clamp(amount, 0.0, 1.0));
             }
             return float4(clamp(rgb, 0.0, 1.0), 1.0);
         }

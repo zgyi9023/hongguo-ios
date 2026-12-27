@@ -36,6 +36,7 @@ struct RootView: View {
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("hasChosenTheme") private var hasChosenTheme = false
     @State private var welcomeVisible = false
     @State private var pendingTheme = AppTheme.immersive
@@ -50,7 +51,10 @@ struct RootView: View {
         RootTabView(selection: model.tabSelection)
         .fullScreenCover(item: $model.playback) { request in
             #if os(tvOS)
+            // Default cover motion slides the player up (and back down on
+            // exit); Reduce Motion turns it into an instant cut.
             TVPlayerView(request: request, model: model).id(request.id).environmentObject(library)
+                .transaction { if reduceMotion { $0.disablesAnimations = true } }
             #else
             PlayerScreen(request: request, model: model).id(request.id).environmentObject(library)
             #endif
