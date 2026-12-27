@@ -14,15 +14,17 @@ struct ProgressUploadPreference {
 
     func restore(savedOwner: String?) -> Bool {
         defer { defaults.removeObject(forKey: legacy) }
-        guard let owner = savedOwner, !owner.isEmpty else { return false }
+        guard let owner = savedOwner, !owner.isEmpty else { return true }
         if defaults.object(forKey: key(owner)) == nil, let old = defaults.object(forKey: legacy) as? Bool {
             set(old, for: owner)
         }
         return enabled(for: owner)
     }
 
+    /// Automatic playback-record sync defaults on; only an explicit stored "off" disables it.
     func enabled(for owner: String) -> Bool {
-        !owner.isEmpty && defaults.bool(forKey: key(owner))
+        if owner.isEmpty { return true }
+        return defaults.object(forKey: key(owner)) as? Bool ?? true
     }
 
     func set(_ enabled: Bool, for owner: String) {

@@ -146,6 +146,7 @@ struct LibraryView: View {
 
     private func refresh() {
         if followsVisible { Task { await model.refreshFollowing() } }
+        Task { await account.autoSyncHistoryIfDue() }
     }
 
     private func reset() {
@@ -349,6 +350,7 @@ private struct LibraryActions: View {
 
     var body: some View {
         HStack(spacing: 12) {
+            if !favorites && !editing { HistorySyncButton() }
             if editing && canClearAll && !entries.isEmpty { Button("清空", role: .destructive) { confirmClear = true }.font(.subheadline.weight(.semibold)) }
             if !entries.isEmpty { Button(editing ? "完成" : "管理") { editing.toggle() }.font(.subheadline.weight(.semibold)).tint(model.appearance.accent) }
         }
@@ -377,7 +379,13 @@ struct PlayHistoryView: View {
             }.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 20)
         }
         .appBackground(model.appearance).navigationTitle("播放历史").navigationBarTitleDisplayMode(.inline).secondaryPage()
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { LibraryActions(favorites: false, owner: showsAccount ? account.historyOwner : nil, editing: $editing) } }
+        .toolbar { ToolbarItem(placement: .topBarTrailing) {
+            HStack(spacing: 12) {
+                HistorySyncButton()
+                LibraryActions(favorites: false, owner: showsAccount ? account.historyOwner : nil, editing: $editing)
+            }
+        } }
+        .onAppear { Task { await account.autoSyncHistoryIfDue() } }
         .onChange(of: showsAccount) { _ in editing = false }
     }
 }
@@ -406,6 +414,28 @@ struct FavoritesView: View {
                     LibraryActions(favorites: true, owner: account.historyOwner, editing: $editing)
                 }
             }
+        }
+    }
+}
+
+/// Manual history sync with visible state; runs once even when automatic sync is off.
+struct HistorySyncButton: View {
+    @ObservedObject private var account = AccountService.shared
+    var body: some View {
+        HStack(spacing: 8) {
+            if account.authenticated, let at = account.lastHistorySyncAt, !account.historySyncing, account.historySyncError == nil {
+                Text("上次同步 \(at.formatted(date: .omitted, time: .shortened))").font(.caption)
+            }
+            Button {
+                Task { await account.syncHistoryNow(manual: true) }
+            } label: {
+                Label(account.historySyncing ? "同步中…" :
+                      (account.historySyncError != nil ? "同步失败·重试" :
+                       (account.authenticated ? "手动同步" : "登录后同步")),
+                      systemImage: "arrow.triangle.2.circlepath")
+            }
+            .disabled(account.historySyncing)
+            .accessibilityIdentifier("history.manualSync")
         }
     }
 }

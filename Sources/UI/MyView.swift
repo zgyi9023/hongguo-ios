@@ -64,7 +64,7 @@ struct MyView: View {
         }()
         let subtitle: String = {
             if signedIn {
-                return account.progressUploadsEnabled ? "账号已连接 · 进度同步已开" : "账号已连接 · 收藏与历史已同步"
+                return account.progressUploadsEnabled ? "账号已连接 · 自动同步已开" : "账号已连接 · 自动同步已关闭"
             }
             if account.localReadFailed { return "登录资料已保留，点此重试" }
             if account.hasCredentials { return account.state }

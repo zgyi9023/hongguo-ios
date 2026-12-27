@@ -118,11 +118,17 @@ final class AccountService: ObservableObject {
     private var networkRevision = 0
     @Published private(set) var localReadFailed = false
     @Published private(set) var waitingForNetwork = false
-    @Published var progressUploadsEnabled = false {
+    @Published private(set) var historySyncing = false
+    @Published private(set) var lastHistorySyncAt: Date?
+    @Published private(set) var historySyncError: String?
+    private var lastHistoryPullAt = Date.distantPast
+    /// Automatic playback-record sync (upload + pull), default on; user can turn it off in settings.
+    @Published var progressUploadsEnabled = true {
         didSet {
             guard authenticated, !profileID.isEmpty else { return }
             progressPreference.set(progressUploadsEnabled, for: profileID)
             if !progressUploadsEnabled { cancelUploads(); pendingProgress = [:]; try? persist() }
+            else { Task { await self.syncHistoryNow(manual: false) } }
         }
     }
     private var credentials: AccountCredentials?
@@ -201,7 +207,7 @@ final class AccountService: ObservableObject {
     func setAppActive(_ active: Bool) {
         guard active != appActive else { return }
         appActive = active
-        if active { retryOnlineIfNeeded() }
+        if active { retryOnlineIfNeeded(); Task { await self.autoSyncHistoryIfDue() } }
     }
 
     private func networkChanged(_ available: Bool) {
@@ -211,6 +217,7 @@ final class AccountService: ObservableObject {
         guard available, previous == false else { return }
         networkRevision += 1
         retryOnlineIfNeeded()
+        if historySyncError != nil { Task { await self.syncHistoryNow(manual: false) } }
     }
 
     private func retryOnlineIfNeeded() {
@@ -359,7 +366,7 @@ final class AccountService: ObservableObject {
         AccountTransport.shared.cancelAndReset()
         generation = UUID(); credentials = nil; profileID = ""; nickname = ""; avatarURL = ""
         authenticated = false; busy = false; state = "未登录"
-        waitingForNetwork = false; progressUploadsEnabled = false
+        waitingForNetwork = false; progressUploadsEnabled = true
         finishInitialVerificationWaiters()
         favorites = []; history = []; reservations = []; likes = []; stats = nil; listErrors = []; pendingFavorites = []; favoriteBusyIDs = []; favoriteOptimistic = [:]; lastSyncAt = nil
         do { try AccountVault.clear(); message = nil } catch { message = "账号已退出，但本机加密缓存清理失败，请重试退出。" }
@@ -378,14 +385,17 @@ final class AccountService: ObservableObject {
             if handleExpired(error) { return }
             listErrors.append("收藏：" + safeMessage(error))
         }
-        do {
-            let result = try await fetchHistory(candidate)
-            guard ticket == generation else { return }
-            history = result
-        } catch {
-            guard ticket == generation else { return }
-            if handleExpired(error) { return }
-            listErrors.append("账户历史：" + safeMessage(error))
+        if progressUploadsEnabled {
+            do {
+                let result = try await fetchHistory(candidate)
+                guard ticket == generation else { return }
+                history = result; lastHistorySyncAt = Date(); historySyncError = nil; lastHistoryPullAt = Date()
+            } catch {
+                guard ticket == generation else { return }
+                if handleExpired(error) { return }
+                historySyncError = "历史同步失败，已保留上次记录"
+                listErrors.append("账户历史：" + safeMessage(error))
+            }
         }
         do {
             let fetched = try await allReservations(candidate)
@@ -411,6 +421,37 @@ final class AccountService: ObservableObject {
             if listErrors.isEmpty { lastSyncAt = Date() }
             try? persist(); scheduleUploads(force: false)
         }
+    }
+
+    /// Pull-merge cloud history only. Manual runs once even with automatic sync off;
+    /// automatic triggers are skipped while it is off. Uploads queued progress first when on.
+    func syncHistoryNow(manual: Bool) async {
+        guard authenticated, let candidate = credentials else {
+            if manual { message = "登录红果账号后可同步观看历史" }
+            return
+        }
+        guard manual || progressUploadsEnabled else { return }
+        guard !historySyncing else { return }
+        if progressUploadsEnabled { scheduleUploads(force: true) }
+        historySyncing = true; lastHistoryPullAt = Date()
+        let ticket = generation
+        defer { if ticket == generation { historySyncing = false } }
+        do {
+            let result = try await fetchHistory(candidate)
+            guard ticket == generation else { return }
+            history = result; lastHistorySyncAt = Date(); lastSyncAt = Date(); historySyncError = nil
+            try? persist()
+        } catch {
+            guard ticket == generation else { return }
+            if !handleExpired(error) { historySyncError = "历史同步失败，已保留上次记录" }
+        }
+    }
+
+    /// Entering the library/history page or returning to foreground: throttled automatic pull.
+    func autoSyncHistoryIfDue() async {
+        guard progressUploadsEnabled, authenticated else { return }
+        guard Date().timeIntervalSince(lastHistoryPullAt) >= 60 else { return }
+        await syncHistoryNow(manual: false)
     }
 
     /// Whose 猜你喜欢 a new round shows: the verified app account's session, or nil for the anonymous feed.
@@ -1030,7 +1071,7 @@ final class AccountService: ObservableObject {
         cancelUploads(); pendingProgress = [:]
         generation = UUID(); AccountTransport.shared.cancelAndReset()
         credentials = nil; authenticated = false; busy = false; state = "登录已过期"
-        waitingForNetwork = false; progressUploadsEnabled = false
+        waitingForNetwork = false; progressUploadsEnabled = true
         nickname = ""; avatarURL = ""; profileID = ""; favorites = []; history = []; reservations = []; likes = []; stats = nil; pendingFavorites = []; favoriteBusyIDs = []; favoriteOptimistic = [:]; lastSyncAt = nil
         message = "登录会话已失效，请重新登录。"
         try? AccountVault.clear()

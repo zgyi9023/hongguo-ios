@@ -651,8 +651,8 @@ struct AccountSettingsView: View {
     private var syncToggleFooter: String {
         if account.authenticated {
             return account.progressUploadsEnabled
-                ? "当前账号已开启同步。此后实际播放的剧集与进度将自动上报。"
-                : "按账号保存，默认关闭。开启后仅同步此后实际播放的进度，不上传本机旧记录。"
+                ? "自动同步已开启：播放记录自动上报并拉取合并，多设备接着看。"
+                : "默认开启：播放记录自动上报并拉取合并。关闭后不上报不拉取，本地记录照常，历史页手动同步仍可单次触发。"
         }
         if account.hasCredentials {
             return "重新验证并连接云账号后，可管理观看进度同步。"
@@ -763,7 +763,7 @@ struct AccountSettingsView: View {
             }
 
             Section {
-                Toggle("同步此后观看进度", isOn: $account.progressUploadsEnabled)
+                Toggle("自动同步播放记录", isOn: $account.progressUploadsEnabled)
                     .disabled(!account.authenticated || account.busy)
                     .accessibilityIdentifier("settings.account.sync")
 
@@ -858,7 +858,7 @@ struct AccountSettingsView: View {
             } header: {
                 Text("账号管理")
             } footer: {
-                Text("观看历史与收藏会在登录后自动合并展示。开启同步后，只上传此后的观看进度。账号凭据经加密保存在本机，退出不会删除未登录时的记录。")
+                Text("观看历史与收藏会在登录后自动合并展示。自动同步默认开启，可在上方关闭。账号凭据经加密保存在本机，退出不会删除未登录时的记录。")
             }
         }
         .scrollContentBackground(.hidden)
