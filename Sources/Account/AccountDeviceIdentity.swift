@@ -103,7 +103,8 @@ actor AccountDeviceStore {
             #else
             try encrypted.write(to: file, options: .atomic)
             #endif
-        } catch { throw HGError.message("账号设备档案无法保存，请稍后重试。") }
+        } catch let error as HGError { throw error }
+        catch { throw HGError.message("账号设备档案无法保存，请稍后重试（错误码 \((error as NSError).code)）。") }
     }
 }
 
@@ -114,7 +115,7 @@ enum AccountStorageKey {
     }
 
     static func key(service: String, create: Bool) throws -> SymmetricKey {
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst) || os(tvOS)
         // Ad-hoc signed Catalyst builds have no keychain entitlement: SecItemAdd
         // fails with errSecMissingEntitlement (-34018) with or without
         // kSecAttrAccessible (verified on device). A previously stored file key
@@ -138,7 +139,7 @@ enum AccountStorageKey {
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let addStatus = SecItemAdd(add as CFDictionary, nil)
         if addStatus == errSecSuccess { return key }
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst) || os(tvOS)
         // Keychain unavailable (missing entitlement): fall back to a 0600 file
         // inside the app container. Weaker than the keychain — anyone who can
         // read the user's container can read the key — but it is the only
@@ -152,11 +153,11 @@ enum AccountStorageKey {
     }
 
     static func clear(service: String) throws {
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst) || os(tvOS)
         try removeFileKey(service: service)
         #endif
         let result = SecItemDelete(query(service: service) as CFDictionary)
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst) || os(tvOS)
         // -34018: nothing could ever have been stored in the keychain.
         guard result == errSecSuccess || result == errSecItemNotFound || result == errSecMissingEntitlement else {
             throw HGError.message("账号密钥清理失败（\(result)）")
@@ -168,11 +169,16 @@ enum AccountStorageKey {
         #endif
     }
 
-    #if targetEnvironment(macCatalyst)
+    #if targetEnvironment(macCatalyst) || os(tvOS)
     private static func fileURL(service: String) -> URL {
         let safe = service.replacingOccurrences(of: "/", with: "_")
+        #if os(tvOS)
+        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Hongguo/AccountKeys/\(safe).key")
+        #else
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Hongguo/AccountKeys/\(safe).key")
+        #endif
     }
 
     private static func fileKey(service: String) throws -> SymmetricKey? {

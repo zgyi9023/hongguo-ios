@@ -49,7 +49,7 @@ struct FollowSeriesRow: View {
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .hgPlainButton()
                 .accessibilityLabel(following ? "取消追更" : "追更")
                 .accessibilityIdentifier("series.follow")
                 .alert("取消追更《\(detail.drama.title)》？", isPresented: $confirming) {
@@ -254,7 +254,7 @@ struct DetailView: View {
                         .overlay(RoundedRectangle(cornerRadius: 13).stroke(.white.opacity(model.isDark ? 0.16 : 0.45), lineWidth: 1))
                         .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
                 }
-                .buttonStyle(.plain)
+                .hgPlainButton()
                 .accessibilityLabel("查看《\(current.title)》海报原图")
                 .accessibilityIdentifier("detail.poster")
 
@@ -381,7 +381,7 @@ struct DetailView: View {
                                 .padding(.vertical, 5)
                                 .background(model.appearance.surface, in: Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .hgPlainButton()
                         .accessibilityIdentifier("detail.episodes.sort")
                     }
                 }
@@ -410,7 +410,7 @@ struct DetailView: View {
                             Text("\(episode.index)").font(.subheadline.weight(isSelected ? .bold : .regular)).frame(maxWidth: .infinity).frame(height: 46)
                                 .foregroundStyle(isSelected ? .white : model.appearance.ink.opacity(watched ? 0.45 : 1))
                                 .background(isSelected ? model.appearance.accent : model.appearance.surface, in: RoundedRectangle(cornerRadius: 11))
-                        }.buttonStyle(.plain)
+                        }.hgPlainButton()
                             .episodeMarker(episode, newAfter: baseline, color: isSelected ? .white : model.appearance.accent, watched: watched)
                             .id(episode.id)
                     }
@@ -455,7 +455,7 @@ struct DetailView: View {
             )
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .hgPlainButton()
         .disabled(busy)
         .accessibilityLabel(pending ? "核对收藏状态" : (favorite ? "取消收藏" : "收藏"))
         .accessibilityIdentifier("detail.favorite")
@@ -469,7 +469,7 @@ struct DetailView: View {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(related) { work in
                         if work.upcoming { relatedCard(work) }
-                        else { NavigationLink { DetailView(drama: work.drama) } label: { relatedCard(work) }.buttonStyle(.plain) }
+                        else { NavigationLink { DetailView(drama: work.drama) } label: { relatedCard(work) }.hgPlainButton() }
                     }
                 }
             }
@@ -542,7 +542,7 @@ struct DetailView: View {
                 reservePillLabel(symbol: reserved || account.busy ? nil : "bookmark",
                                  text: reserved ? "取消预约" : (account.busy ? "预约中…" : "预约"), reserved: reserved)
             }
-            .buttonStyle(.plain)
+            .hgPlainButton()
             .disabled(account.busy)
             .accessibilityLabel(reserved ? "取消《\(work.drama.title)》的预约" : "预约《\(work.drama.title)》")
         } else {
@@ -551,7 +551,7 @@ struct DetailView: View {
             } label: {
                 reservePillLabel(symbol: reserved ? nil : "bookmark", text: reserved ? "取消预约" : "本机预约", reserved: reserved)
             }
-            .buttonStyle(.plain)
+            .hgPlainButton()
             .accessibilityLabel(reserved ? "取消《\(work.drama.title)》的本机预约" : "在本机预约《\(work.drama.title)》")
         }
     }
@@ -600,7 +600,7 @@ struct DetailView: View {
                 Text(member.nickname).font(.caption.weight(.semibold)).foregroundStyle(model.appearance.ink).lineLimit(1)
                 Text(member.roleName.isEmpty ? "演员" : "饰 \(member.roleName)").font(.caption2).foregroundStyle(model.appearance.muted).lineLimit(1)
             }.frame(width: 72)
-        }.buttonStyle(.plain)
+        }.hgPlainButton()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(member.roleName.isEmpty ? "演员 \(member.nickname)" : "演员 \(member.nickname)，饰演 \(member.roleName)")
         .accessibilityHint(member.intro.isEmpty ? "" : "点按查看简介")
@@ -688,7 +688,7 @@ private struct PosterOriginalPreview: View {
                     .frame(width: 40, height: 40)
                     .background(.ultraThinMaterial, in: Circle())
             }
-            .buttonStyle(.plain)
+            .hgPlainButton()
             .padding(18)
             .accessibilityLabel("关闭海报预览")
             .accessibilityIdentifier("detail.posterClose")

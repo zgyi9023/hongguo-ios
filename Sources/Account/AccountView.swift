@@ -518,7 +518,7 @@ final class WebLoginModel: ObservableObject {
     }
     private static func describe(_ error: Error) -> String {
         if error is HGError || error is WebLoginFailure { return error.localizedDescription }
-        return "网络请求未完成，请检查网络后重试。"
+        return "网络请求未完成，请检查网络后重试（错误码 \((error as NSError).code)）。"
     }
 }
 
@@ -574,8 +574,13 @@ private struct AccountLoginMethods: View {
                 case .website: websiteForm
                 case .qr: qrForm
                 }
-                if let message = login.message { Text(message).font(.footnote).foregroundStyle(model.appearance.accent).frame(maxWidth: .infinity, alignment: .leading) }
-            }.padding(.vertical, 6).buttonStyle(.plain)
+                if let message = login.message { Text(message).font(.callout.weight(.semibold)).foregroundStyle(Color.orange).frame(maxWidth: .infinity, alignment: .leading) }
+            }.padding(.vertical, 6)
+            #if os(tvOS)
+            .buttonStyle(TVFocusButtonStyle())
+            #else
+            .buttonStyle(.plain)
+            #endif
         }.disabled(disabled)
             .onAppear {
                 #if os(tvOS)
@@ -604,14 +609,24 @@ private struct AccountLoginMethods: View {
     @ViewBuilder private var phoneForm: some View {
         if login.needsWebsite {
             HStack {
+                #if os(tvOS)
+                Text("平台要求额外验证，电视端请改用扫码登录").font(.footnote).foregroundStyle(model.appearance.ink)
+                Spacer()
+                Button("去扫码登录") { method = .qr; login.startQR(onSuccess: completed) }.font(.footnote.weight(.semibold)).foregroundStyle(model.appearance.accent)
+                #else
                 Text("需要平台验证，请到官网页面完成").font(.footnote).foregroundStyle(model.appearance.ink)
                 Spacer()
                 Button("去官网登录") { method = .website; openWebsite() }.font(.footnote.weight(.semibold)).foregroundStyle(model.appearance.accent)
+                #endif
             }
             // The platform asked for a slider: the user passes it personally on the official login page.
             .onAppear { showVerification = true }
             .alert("需要人工验证", isPresented: $showVerification) {
+                #if os(tvOS)
+                Button("去扫码登录") { method = .qr; login.startQR(onSuccess: completed) }
+                #else
                 Button("去验证") { method = .website; openWebsite() }
+                #endif
                 Button("稍后", role: .cancel) { }
             } message: {
                 Text("红果要求额外验证。请在官方登录页面重新输入手机号，手动完成验证并登录。")
@@ -654,7 +669,7 @@ private struct AccountLoginMethods: View {
             Text(hint).font(.footnote).foregroundStyle(model.appearance.accent).frame(maxWidth: .infinity, alignment: .leading)
         }
         primary(login.busy ? "正在发送…" : login.smsRemaining > 0 ? "\(login.smsRemaining) 秒后可重新获取" : "获取验证码",
-                enabled: !login.busy && draft.valid && draft.number == phoneText && login.smsRemaining == 0) { login.sendSMS(draft.forSending) }
+                enabled: !login.busy && draft.valid && login.smsRemaining == 0) { login.sendSMS(draft.forSending) }
     }
 
     private var phoneRegionSheet: some View {

@@ -24,15 +24,15 @@ struct TVRootView: View {
         TabView(selection: $tab) {
             TVRecommendView()
                 .tabItem { Label("推荐", systemImage: "play.rectangle.fill") }.tag(0)
-            NavigationStack { TVDiscoverView() }
+            NavigationStack { TVDiscoverView().background(Color(hex: 0x101114).ignoresSafeArea()) }
                 .tabItem { Label("发现", systemImage: "magnifyingglass") }.tag(1)
-            NavigationStack { TVSearchView() }
+            NavigationStack { TVSearchView().background(Color(hex: 0x101114).ignoresSafeArea()) }
                 .tabItem { Label("搜索", systemImage: "text.magnifyingglass") }.tag(2)
-            NavigationStack { TVRankView() }
+            NavigationStack { TVRankView().background(Color(hex: 0x101114).ignoresSafeArea()) }
                 .tabItem { Label("排行", systemImage: "chart.bar.fill") }.tag(3)
-            NavigationStack { TVLibraryView() }
+            NavigationStack { TVLibraryView().background(Color(hex: 0x101114).ignoresSafeArea()) }
                 .tabItem { Label("片单", systemImage: "clock.arrow.circlepath") }.tag(4)
-            NavigationStack { TVMyView() }
+            NavigationStack { TVMyView().background(Color(hex: 0x101114).ignoresSafeArea()) }
                 .tabItem { Label("我的", systemImage: "person.crop.circle") }.tag(5)
         }
         .tint(Color(hex: 0xF08058))
@@ -43,7 +43,7 @@ struct TVRootView: View {
 
 private struct TVPosterCard: View {
     let drama: Drama
-    var width: CGFloat = 220
+    var width: CGFloat = 250
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             PosterView(drama: drama).frame(width: width)
@@ -60,14 +60,14 @@ private struct TVDramaGrid: View {
     let dramas: [Drama]
     var onAppearLast: (() -> Void)? = nil
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 48)], spacing: 48) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 40)], spacing: 44) {
             ForEach(dramas) { drama in
                 NavigationLink { DetailView(drama: drama) } label: { TVPosterCard(drama: drama) }
                     .buttonStyle(.card)
                     .onAppear { if drama.id == dramas.last?.id { onAppearLast?() } }
             }
         }
-        .padding(.horizontal, 60).padding(.vertical, 40)
+        .padding(.horizontal, 48).padding(.vertical, 20)
     }
 }
 
@@ -79,11 +79,10 @@ private struct TVChipRow: View {
             HStack(spacing: 24) {
                 ForEach(items, id: \.id) { item in
                     Button(item.label) { selection = item.id }
-                        .buttonStyle(.bordered)
-                        .tint(selection == item.id ? Color(hex: 0xC94426) : .gray)
+                        .buttonStyle(TVFocusButtonStyle(filled: true))
                 }
             }
-            .padding(.horizontal, 60).padding(.vertical, 16)
+            .padding(.horizontal, 48).padding(.vertical, 8)
         }
     }
 }
@@ -108,16 +107,6 @@ private struct TVLoadingState: View {
 }
 
 // MARK: 推荐轮播
-
-/// Muted autoplay preview layer for the carousel (FeedPreview owns decoding).
-private struct TVPreviewLayer: UIViewRepresentable {
-    let player: AVQueuePlayer?
-    func makeUIView(context: Context) -> PlayerLayerHost { PlayerLayerHost() }
-    func updateUIView(_ view: PlayerLayerHost, context: Context) {
-        view.playerLayer.player = player
-        view.playerLayer.videoGravity = .resizeAspect
-    }
-}
 
 private struct TVRecommendView: View {
     @EnvironmentObject private var model: AppModel
@@ -144,8 +133,14 @@ private struct TVRecommendView: View {
                                 image.resizable().scaledToFill()
                             } else { Color(white: 0.12) }
                         }
-                        if preview.dramaID == drama.id, preview.rendered {
-                            TVPreviewLayer(player: preview.player)
+                        if preview.dramaID == drama.id, let player = preview.player {
+                            // Mount as soon as the player exists: `rendered` is only
+                            // set by the layer's first-frame callback, so gating the
+                            // layer on it deadlocks into audio-only over the poster.
+                            Color.black.opacity(0.35)
+                            PlayerLayerView(player: player, aspectMode: .fit) {
+                                preview.markRendered(for: player)
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -217,12 +212,12 @@ private struct TVRecommendView: View {
                 } label: {
                     Label("立即播放", systemImage: "play.fill").font(.title3.bold()).lineLimit(1).fixedSize()
                 }
-                .buttonStyle(.borderedProminent).tint(Color(hex: 0xC94426))
+                .buttonStyle(TVFocusButtonStyle(filled: true))
                 .focused($focus, equals: "play")
                 NavigationLink { DetailView(drama: drama) } label: {
                     Label("选集", systemImage: "square.grid.2x2").font(.title3).lineLimit(1).fixedSize()
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(TVFocusButtonStyle(filled: true))
                 Button {
                     model.toggleFavorite(drama)
                 } label: {
@@ -230,15 +225,15 @@ private struct TVRecommendView: View {
                           systemImage: model.isFavorite(drama) ? "star.fill" : "star")
                         .font(.title3).lineLimit(1).fixedSize()
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(TVFocusButtonStyle(filled: true))
             }
             HStack(spacing: 24) {
                 Button { step(-1) } label: { Label("上一部", systemImage: "chevron.up") }
-                    .buttonStyle(.bordered).disabled(index == 0)
+                    .buttonStyle(TVFocusButtonStyle(filled: true)).disabled(index == 0)
                 Button { step(1) } label: { Label("下一部", systemImage: "chevron.down") }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(TVFocusButtonStyle(filled: true))
                 Button { load(reset: true) } label: { Label("换一批", systemImage: "arrow.clockwise") }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(TVFocusButtonStyle(filled: true))
             }
             Text("上下键切剧 · 确认播放")
                 .font(.caption).foregroundStyle(.white.opacity(0.45))
@@ -268,8 +263,8 @@ private struct TVRecommendView: View {
 
     private func syncPreview() {
         guard model.playback == nil, let drama = current else { return }
+        preview.previewMuted = true
         preview.play(drama, resume: model.progress(for: drama.id))
-        preview.player?.isMuted = true
     }
 }
 
@@ -296,7 +291,6 @@ private struct TVDiscoverView: View {
                 }
             }
         }
-        .navigationTitle("发现")
         .task { if loader.dramas.isEmpty { load(reset: true) } }
         .onChange(of: genre) { _ in load(reset: true) }
         .onChange(of: sort) { _ in load(reset: true) }
@@ -330,10 +324,10 @@ private struct TVSearchView: View {
                         .font(.title3)
                         .onSubmit { submit(query) }
                     Button("搜索") { submit(query) }
-                        .buttonStyle(.borderedProminent).tint(Color(hex: 0xC94426))
+                        .buttonStyle(TVFocusButtonStyle(filled: true))
                         .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-                .padding(.horizontal, 60).padding(.top, 40)
+                .padding(.horizontal, 48).padding(.top, 20)
 
                 if !suggestions.isEmpty {
                     TVChipRow(items: suggestions.map { ($0, $0) },
@@ -358,7 +352,6 @@ private struct TVSearchView: View {
                 }
             }
         }
-        .navigationTitle("搜索")
         .onChange(of: query) { value in
             Task {
                 let trimmed = value.trimmingCharacters(in: .whitespaces)
@@ -431,11 +424,10 @@ private struct TVRankView: View {
                             .onAppear { if entry.id == entries.last?.id { Task { await load() } } }
                         }
                     }
-                    .padding(.horizontal, 60).padding(.vertical, 32)
+                    .padding(.horizontal, 48).padding(.vertical, 20)
                 }
             }
         }
-        .navigationTitle("排行")
         .task { if entries.isEmpty { await load(reset: true) } }
         .onChange(of: board) { _ in Task { await load(reset: true) } }
     }
@@ -482,13 +474,13 @@ private struct TVLibraryView: View {
                         .foregroundStyle(.secondary).padding(60)
                         .frame(maxWidth: .infinity)
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 48)], spacing: 48) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 40)], spacing: 44) {
                         ForEach(entries) { entry in
                             NavigationLink { DetailView(drama: entry.drama) } label: {
                                 VStack(alignment: .leading, spacing: 10) {
-                                    PosterView(drama: entry.drama).frame(width: 220)
+                                    PosterView(drama: entry.drama).frame(width: 250)
                                     Text(entry.drama.title).font(.headline).lineLimit(2)
-                                        .frame(width: 220, alignment: .leading)
+                                        .frame(width: 250, alignment: .leading)
                                     Text(entry.episodeIndex > 0 ? "看到第 \(entry.episodeIndex) 集" : "未开始")
                                         .font(.caption).foregroundStyle(Color(hex: 0xF08058))
                                 }
@@ -496,11 +488,10 @@ private struct TVLibraryView: View {
                             .buttonStyle(.card)
                         }
                     }
-                    .padding(.horizontal, 60).padding(.vertical, 32)
+                    .padding(.horizontal, 48).padding(.vertical, 20)
                 }
             }
         }
-        .navigationTitle("片单")
         .task { await account.autoSyncHistoryIfDue() }
     }
 
@@ -521,7 +512,7 @@ private struct TVLibraryView: View {
                 Label("手动同步", systemImage: "arrow.triangle.2.circlepath")
             }
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(TVFocusButtonStyle(filled: true))
         .disabled(account.historySyncing)
         .padding(.trailing, 60)
     }
@@ -581,7 +572,8 @@ private struct TVMyView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
-        .navigationTitle("我的")
+        .frame(maxWidth: 1400)
+        .frame(maxWidth: .infinity)
         #if DEBUG
         .task {
             if ProcessInfo.processInfo.environment["HONGSANFANG_TV_QR"] == "1" {
@@ -603,6 +595,7 @@ struct TVPlayerView: View {
     @StateObject private var session: PlayerSession
     @StateObject private var surface = PlayerSurface()
     @State private var controlsVisible = true
+    @State private var focusMode = false
     @State private var episodesVisible: Bool = {
         #if DEBUG
         return ProcessInfo.processInfo.environment["HONGSANFANG_TV_EPISODES"] == "1"
@@ -655,34 +648,47 @@ struct TVPlayerView: View {
             if controlsVisible && !episodesVisible {
                 controls.transition(.opacity)
             }
+            if !focusMode && !episodesVisible {
+                Color.clear
+                    .focusable()
+                    .focused($focus, equals: "stage")
+                    .onMoveCommand { direction in
+                        showControls()
+                        switch direction {
+                        case .left: session.seekBy(-10)
+                        case .right: session.seekBy(10)
+                        case .up: session.previous()
+                        case .down: session.next()
+                        default: break
+                        }
+                    }
+                    .onTapGesture { enterFocusMode() }
+            }
             if episodesVisible {
                 episodePanel.transition(.move(edge: .trailing))
             }
         }
         .preferredColorScheme(.dark)
-        .focusable()
-        .focused($focus, equals: "stage")
-        .onMoveCommand { direction in
-            showControls()
-            switch direction {
-            case .left: session.seekBy(-10)
-            case .right: session.seekBy(10)
-            case .up: session.previous()
-            case .down: session.next()
-            default: break
-            }
-        }
         .onPlayPauseCommand { session.toggle(); showControls() }
         .onExitCommand {
-            if episodesVisible { episodesVisible = false; focus = "stage" }
+            if episodesVisible { episodesVisible = false; enterFocusMode() }
+            else if focusMode { exitFocusMode() }
+            else if controlsVisible { enterFocusMode() }
             else { dismiss() }
         }
+        .onChange(of: focus) { _ in if focusMode { scheduleHide() } }
         .task {
             session.setSceneActive(scenePhase == .active)
             surface.bind(session)
             session.start()
             focus = "stage"
             showControls()
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["HONGSANFANG_TV_CONTROLS"] == "1" {
+                try? await Task.sleep(for: .seconds(2))
+                enterFocusMode()
+            }
+            #endif
         }
         .onChange(of: scenePhase) { phase in
             session.setSceneActive(phase == .active)
@@ -718,22 +724,23 @@ struct TVPlayerView: View {
                     Text(clock(session.duration)).font(.headline.monospacedDigit())
                         .foregroundStyle(.white.opacity(0.65))
                 }
-                HStack(spacing: 28) {
+                HStack(spacing: 20) {
                     Button { session.previous() } label: {
                         Label("上一集", systemImage: "backward.end.fill")
-                    }.disabled(session.index == 0)
+                    }.disabled(session.index == 0).focused($focus, equals: "ctl-prev")
                     Button { session.toggle() } label: {
                         Label(session.isPlaying ? "暂停" : "播放",
                               systemImage: session.isPlaying ? "pause.fill" : "play.fill")
                     }
+                    .focused($focus, equals: "ctl-play")
                     Button { session.next() } label: {
                         Label("下一集", systemImage: "forward.end.fill")
                     }.disabled(session.index + 1 >= session.detail.episodes.count)
                     Button { session.seekBy(-10) } label: {
-                        Label("快退10秒", systemImage: "gobackward.10")
+                        Label("快退", systemImage: "gobackward.10")
                     }
                     Button { session.seekBy(10) } label: {
-                        Label("快进10秒", systemImage: "goforward.10")
+                        Label("快进", systemImage: "goforward.10")
                     }
                     Button {
                         episodesVisible = true
@@ -766,8 +773,9 @@ struct TVPlayerView: View {
                         Label("退出", systemImage: "xmark")
                     }
                 }
-                .buttonStyle(.bordered)
-                Text("左右快进退 · 上下切集 · 播放键暂停 · 菜单键返回")
+                .buttonStyle(TVFocusButtonStyle(filled: true))
+                .font(.headline).lineLimit(1).fixedSize()
+                Text(focusMode ? "左右键选择按钮 · 确认执行 · 返回键收起" : "左右快进退 · 上下切集 · 确认键打开菜单 · 播放键暂停")
                     .font(.caption).foregroundStyle(.white.opacity(0.5))
             }
         }
@@ -792,8 +800,7 @@ struct TVPlayerView: View {
                             Button {
                                 session.go(to: offset)
                                 episodesVisible = false
-                                focus = "stage"
-                                showControls()
+                                enterFocusMode()
                             } label: {
                                 VStack(spacing: 4) {
                                     Text("\(episode.index)")
@@ -805,15 +812,16 @@ struct TVPlayerView: View {
                                     }
                                 }
                                 .frame(minWidth: 92, minHeight: 72)
+                                .background(offset == session.index ? Color(hex: 0xC94426) : Color.white.opacity(0.12),
+                                            in: RoundedRectangle(cornerRadius: 14))
                                 .opacity(watched && offset != session.index ? 0.55 : 1)
                             }
-                            .buttonStyle(.bordered)
-                            .tint(offset == session.index ? Color(hex: 0xC94426) : .gray)
+                            .buttonStyle(TVFocusButtonStyle(cornerRadius: 14))
                         }
                     }
                 }
-                Button("关闭选集") { episodesVisible = false; focus = "stage" }
-                    .buttonStyle(.bordered)
+                Button("关闭选集") { episodesVisible = false; enterFocusMode() }
+                    .buttonStyle(TVFocusButtonStyle(filled: true))
             }
             .padding(48)
             .frame(width: 720)
@@ -824,14 +832,29 @@ struct TVPlayerView: View {
         .ignoresSafeArea()
     }
 
-    private func showControls() {
+    private func enterFocusMode() {
         controlsVisible = true
+        focusMode = true
+        focus = "ctl-play"
+        scheduleHide()
+    }
+    private func exitFocusMode() {
+        focusMode = false
+        controlsVisible = false
+        hideTask?.cancel()
+        focus = "stage"
+    }
+    private func scheduleHide() {
         hideTask?.cancel()
         hideTask = Task {
-            try? await Task.sleep(for: .seconds(6))
-            guard !Task.isCancelled else { return }
-            if session.isPlaying && !episodesVisible { controlsVisible = false }
+            try? await Task.sleep(for: .seconds(8))
+            guard !Task.isCancelled, session.isPlaying, !episodesVisible else { return }
+            exitFocusMode()
         }
+    }
+    private func showControls() {
+        controlsVisible = true
+        scheduleHide()
     }
 
     private func clock(_ seconds: Double) -> String {

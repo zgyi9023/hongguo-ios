@@ -4,7 +4,8 @@ import SwiftUI
 extension View {
     @ViewBuilder func hgInlineNavigationTitle() -> some View {
         #if os(tvOS)
-        self
+        // tvOS large titles render as a giant background watermark; hide the bar.
+        self.toolbar(.hidden, for: .navigationBar)
         #else
         self.navigationBarTitleDisplayMode(.inline)
         #endif
@@ -45,6 +46,53 @@ extension View {
         #endif
     }
 }
+
+
+#if os(tvOS)
+/// Clean tvOS focus: orange rounded border + slight scale, numbers stay readable.
+/// Replaces the default white morphing focus blob over custom cells.
+struct TVFocusButtonStyle: ButtonStyle {
+    var cornerRadius: CGFloat = 14
+    var filled: Bool = false
+    func makeBody(configuration: Configuration) -> some View {
+        TVFocusButtonBody(configuration: configuration, cornerRadius: cornerRadius, filled: filled)
+    }
+    private struct TVFocusButtonBody: View {
+        let configuration: Configuration
+        let cornerRadius: CGFloat
+        let filled: Bool
+        @Environment(\.isFocused) private var isFocused
+        var body: some View {
+            configuration.label
+                .padding(.horizontal, filled ? 22 : 0)
+                .padding(.vertical, filled ? 12 : 0)
+                .background(filled ? (isFocused ? Color(hex: 0xC94426) : Color.white.opacity(0.14)) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: cornerRadius))
+                .foregroundStyle(filled ? Color.white : Color.primary)
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius)
+                        .stroke(isFocused ? Color(hex: 0xF08058) : Color.clear, lineWidth: 4)
+                )
+                .scaleEffect(isFocused ? 1.07 : 1)
+                .shadow(color: isFocused ? Color(hex: 0xC94426).opacity(0.45) : .clear, radius: 14, y: 6)
+                .animation(.easeOut(duration: 0.15), value: isFocused)
+                .focusEffectDisabled()
+        }
+    }
+}
+extension View {
+    /// Plain on iOS/Mac; clean orange focus border on tvOS.
+    @ViewBuilder func hgPlainButton(cornerRadius: CGFloat = 14) -> some View {
+        self.buttonStyle(TVFocusButtonStyle(cornerRadius: cornerRadius))
+    }
+}
+#else
+extension View {
+    @ViewBuilder func hgPlainButton(cornerRadius: CGFloat = 14) -> some View {
+        self.buttonStyle(.plain)
+    }
+}
+#endif
 
 struct PosterView: View {
     let drama: Drama

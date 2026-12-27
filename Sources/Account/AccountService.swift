@@ -53,8 +53,15 @@ private final class AccountTransport: NSObject, URLSessionTaskDelegate {
 private enum AccountVault {
     static let keyService = "com.ooiua.hongguo.ios.account-key"
     static var url: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        // tvOS only guarantees a writable Caches directory; Application Support
+        // writes fail there, which broke device-profile save and login persistence.
+        #if os(tvOS)
+        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Hongguo/account-v1.enc")
+        #else
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Hongguo/account-v1.enc")
+        #endif
     }
     static func save(_ snapshot: AccountSnapshot) throws {
         let plaintext = try JSONEncoder().encode(snapshot)

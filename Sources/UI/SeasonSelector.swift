@@ -123,7 +123,7 @@ struct SeasonSelector: View {
                 .background(colors.surface, in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .hgPlainButton()
         .disabled(!enabled)
         .accessibilityLabel(label)
     }
@@ -228,7 +228,7 @@ struct SeasonSelector: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .hgPlainButton()
         .disabled(upcoming && account.authenticated && account.busy)
         .accessibilityAddTraits(browsing ? .isSelected : [])
         .accessibilityLabel("第 \(choice.number) 季" + (current ? "，当前播放" : "") + (browsing && !current ? "，正在浏览" : ""))

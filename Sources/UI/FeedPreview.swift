@@ -32,6 +32,9 @@ final class FeedPreview: ObservableObject {
     @Published private(set) var holding = false
     @Published private(set) var progress: Double = 0
     @Published private(set) var detail: DramaDetail?
+    /// tvOS carousel previews are muted; applied at install time because the
+    /// player is created asynchronously after play() returns.
+    var previewMuted = false
     // Only a new playback completion can open the full player. Restoring a finished item must not reopen it.
     let autoAdvance = PassthroughSubject<(detail: DramaDetail, completed: LibraryEntry), Never>()
     let frames = RecentFeedFrames()
@@ -286,6 +289,7 @@ final class FeedPreview: ObservableObject {
         if dramaID == detail.drama.id, self.episodeID == episodeID, currentQuality == quality, !failed,
            pendingSeek == nil, let player, let item = player.currentItem, item.status == .readyToPlay {
             player.pause()
+            player.isMuted = false // full player always has sound
             media = FeedPlaybackMedia(player: player, item: item, episodeID: episodeID, quality: currentQuality,
                                       stream: stream, pinnedURL: pinnedURL)
             self.player = nil
@@ -338,6 +342,7 @@ final class FeedPreview: ObservableObject {
         watchToken = WatchTimeTracker.shared.bind()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
+        player.isMuted = previewMuted
         player.automaticallyWaitsToMinimizeStalling = stream == nil
         player.actionAtItemEnd = .pause
         if recommendations != nil { frames.attach(to: item) }
