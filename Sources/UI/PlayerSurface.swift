@@ -25,7 +25,7 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
     private var manualPiPWaitingForAvailability = false
     private var manualPiPStartTimeout: Task<Void, Never>?
     private weak var session: PlayerSession?
-    #if targetEnvironment(macCatalyst)
+    #if targetEnvironment(macCatalyst) || os(tvOS)
     private var sharpenAmount: Double = 0
     private var sharpenAspectMode: PlayerAspectMode = .fit
     private var sharpenVideoSize: CGSize = .zero
@@ -53,7 +53,7 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
             guard let self else { return }
             self.view.playerLayer.player = self.videoLayerAttached ? player : nil
             self.updatePiPAvailability()
-            #if targetEnvironment(macCatalyst)
+            #if targetEnvironment(macCatalyst) || os(tvOS)
             self.observeSharpenItem(of: player)
             self.updateSharpen()
             #endif
@@ -75,7 +75,7 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
     }
 
     func unbind() {
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst) || os(tvOS)
         sharpenItemObservation = nil
         teardownSharpen()
         #endif
@@ -103,13 +103,13 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
             session.surfaceDisplayChanged(ready)
         }
         updatePiPAvailability()
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst) || os(tvOS)
         updateSharpen()
         #endif
     }
 
-    #if targetEnvironment(macCatalyst)
-    /// Mac sharpening overlay state, driven from PlayerSurfaceView. Amount 0 (or
+    #if targetEnvironment(macCatalyst) || os(tvOS)
+    /// Mac/tvOS sharpening overlay state, driven from PlayerSurfaceView. Amount 0 (or
     /// PiP / background-audio detach) removes the video output entirely, so the
     /// native AVPlayerLayer path carries zero extra cost.
     func setSharpen(amount: Double, aspectMode: PlayerAspectMode, videoSize: CGSize) {
@@ -145,6 +145,9 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
                 self.sharpenUnavailable = true
                 self.teardownSharpen()
             }
+            #if os(tvOS)
+            overlay.enhanceColor = true
+            #endif
             overlay.frame = view.bounds
             overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             view.addSubview(overlay)
@@ -248,7 +251,7 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
     func startPictureInPicture() {
         guard pipPossible, !pipStarting, !pipActive, let controller = preparePiPController() else { return }
         pipStarting = true
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst) || os(tvOS)
         updateSharpen() // PiP renders from the native layer; drop the overlay first
         #endif
         manualPiPWaitingForAvailability = true
@@ -284,7 +287,7 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
         }
         if !automaticPiPEnabled { releasePiPController() }
         updatePiPAvailability()
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst) || os(tvOS)
         updateSharpen()
         #endif
         if UIApplication.shared.applicationState == .background { closedInBackground?() }
@@ -295,7 +298,7 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
             guard let self, let controller, self.pip === controller else { return }
             self.clearManualPiPRequest()
             self.pipStarting = true
-            #if targetEnvironment(macCatalyst)
+            #if targetEnvironment(macCatalyst) || os(tvOS)
             self.updateSharpen()
             #endif
         }
@@ -375,7 +378,7 @@ struct PlayerSurfaceView: UIViewRepresentable {
     var sharpenAmount: Double = 0
     var videoSize: CGSize = .zero
     func makeUIView(context: Context) -> PlayerLayerHost {
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst) || os(tvOS)
         surface.setSharpen(amount: sharpenAmount, aspectMode: aspectMode, videoSize: videoSize)
         #endif
         return surface.view
@@ -383,7 +386,7 @@ struct PlayerSurfaceView: UIViewRepresentable {
     func updateUIView(_ uiView: PlayerLayerHost, context: Context) {
         let gravity = aspectMode.videoGravity
         if uiView.playerLayer.videoGravity != gravity { uiView.playerLayer.videoGravity = gravity }
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst) || os(tvOS)
         surface.setSharpen(amount: sharpenAmount, aspectMode: aspectMode, videoSize: videoSize)
         #endif
     }

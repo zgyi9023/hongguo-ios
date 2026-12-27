@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#if targetEnvironment(macCatalyst)
+#if targetEnvironment(macCatalyst) || os(tvOS)
 import AVFoundation
 import CoreImage
 import Metal
 import QuartzCore
 import UIKit
 
-/// Mac-only sharpening overlay: AVPlayerItemVideoOutput frames rendered through a
+/// Mac/tvOS sharpening overlay: AVPlayerItemVideoOutput frames rendered through a
 /// luma unsharp-mask Metal shader, sitting above AVPlayerLayer (which stays in
 /// place for PiP and first-frame detection) and below the danmaku overlay.
 /// Created only while sharpening is on; amount 0 never attaches a video output.
@@ -25,6 +25,9 @@ final class SharpenMetalView: UIView {
     /// Called once if Metal setup or frame delivery fails, so the surface can
     /// detach the output and fall back to the native layer for good.
     var onFailure: (() -> Void)?
+    /// tvOS extra: soft-threshold detail (avoid amplifying low-bitrate block
+    /// noise) plus a whisper of saturation. Off on Mac (unchanged look).
+    var enhanceColor = false { didSet { if enhanceColor != oldValue { needsRedraw = true } } }
 
     weak var player: AVPlayer?
     weak var output: AVPlayerItemVideoOutput?
@@ -96,7 +99,12 @@ final class SharpenMetalView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let scale = window?.screen.scale ?? traitCollection.displayScale
+        var scale = window?.screen.scale ?? traitCollection.displayScale
+        #if os(tvOS)
+        // Source tops out at 1080p; rendering the overlay beyond 1920 wide
+        // burns GPU for no detail. The compositor upscales to 4K output.
+        if bounds.width > 0 { scale = min(scale, 1920 / bounds.width) }
+        #endif
         let size = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
         if metalLayer.drawableSize != size {
             metalLayer.drawableSize = size
@@ -179,7 +187,7 @@ final class SharpenMetalView: UIView {
         return Uniforms(
             uvScaleOffset: SIMD4(scale.x, scale.y, offset.x, offset.y),
             texelAmountRadius: SIMD4(1 / Float(max(sourceWidth, 1)), 1 / Float(max(sourceHeight, 1)), amount, 1.4),
-            rotation: SIMD4(Float(cos(angle)), Float(sin(angle)), formatMode, 0))
+            rotation: SIMD4(Float(cos(angle)), Float(sin(angle)), formatMode, enhanceColor ? 1 : 0))
     }
 
     private func render(_ buffer: CVPixelBuffer, amount: Float) {
@@ -341,7 +349,16 @@ final class SharpenMetalView: UIView {
             blur /= 8.0;
             float3 weights = float3(0.2126, 0.7152, 0.0722);
             float detail = dot(center, weights) - dot(blur, weights);
-            return float4(clamp(center + amount * detail, 0.0, 1.0), 1.0);
+            float3 rgb = center + amount * detail;
+            if (u.rotation.w > 0.5) {
+                // Recompute with soft-thresholded detail so flat-area block
+                // noise is not amplified, then +<=4% saturation (no hue shift).
+                float soft = sign(detail) * max(abs(detail) - 0.004, 0.0);
+                rgb = center + amount * soft;
+                float luma = dot(rgb, weights);
+                rgb = mix(float3(luma), rgb, 1.0 + 0.04 * clamp(amount, 0.0, 1.0));
+            }
+            return float4(clamp(rgb, 0.0, 1.0), 1.0);
         }
         """
         guard let library = try? device.makeLibrary(source: source, options: nil),

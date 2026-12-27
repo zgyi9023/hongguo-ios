@@ -675,6 +675,18 @@ private struct TVMyView: View {
                     DanmakuSettingsPanel(model: model)
                 }
             }
+            Section("画质提升") {
+                Toggle("画质提升", isOn: $model.sharpenEnabled)
+                Picker("提升强度", selection: $model.sharpenAmount) {
+                    Text("弱").tag(25.0)
+                    Text("适中").tag(45.0)
+                    Text("强").tag(65.0)
+                    Text("很强").tag(85.0)
+                }
+                .disabled(!model.sharpenEnabled)
+                Text("源流最高 1080p、码率较低，画质提升用锐化改善清晰观感，变不出原始细节。关闭后走原生画面、零额外开销。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("播放") {
                 Picker("倍速", selection: Binding(
                     get: { model.speed },
@@ -735,7 +747,7 @@ struct TVPlayerView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             PlayerSurfaceView(surface: surface, aspectMode: .fit,
-                              sharpenAmount: 0, videoSize: session.videoSize)
+                              sharpenAmount: model.effectiveSharpenAmount, videoSize: session.videoSize)
                 .ignoresSafeArea()
             if model.danmaku.enabled, session.duration > 0 {
                 GeometryReader { stage in
@@ -900,6 +912,20 @@ struct TVPlayerView: View {
                     } label: {
                         Label(session.qualityLabel, systemImage: "rectangle.on.rectangle")
                     }.focused($focus, equals: "ctl-quality")
+                    Menu {
+                        Button(model.sharpenEnabled ? "关闭画质提升" : "开启画质提升") {
+                            model.sharpenEnabled.toggle()
+                        }
+                        ForEach([(25.0, "弱"), (45.0, "适中"), (65.0, "强"), (85.0, "很强")], id: \.0) { value, name in
+                            Button("强度 · \(name)") {
+                                model.sharpenAmount = value
+                                model.sharpenEnabled = true
+                            }
+                        }
+                    } label: {
+                        Label(model.sharpenEnabled ? "画质 · \(Int(model.sharpenAmount))" : "画质关",
+                              systemImage: "wand.and.stars")
+                    }.focused($focus, equals: "ctl-sharpen")
                 }
                 .buttonStyle(TVFocusButtonStyle(filled: true, horizontalPadding: 16, verticalPadding: 10))
                 .font(.system(size: 26, weight: .semibold)).lineLimit(1)

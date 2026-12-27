@@ -110,8 +110,8 @@ final class AppModel: ObservableObject {
             UserDefaults.standard.set(normalized, forKey: "playbackQuality")
         }
     }
-    /// Mac 播放锐化强度 0...100（0 = 关、走原生层零开销）。服务端码率低，默认温和锐化；
-    /// iOS 不应用此值、界面也不露出，保持原样。
+    /// Mac/tvOS 画质提升（锐化）强度 0...100。服务端码率低（最高 1080p 约
+    /// 0.6Mbps），后处理只改善观感、变不出细节。iOS 不应用此值。
     @Published var sharpenAmount: Double {
         didSet {
             let clamped = min(max(sharpenAmount, 0), 100)
@@ -120,6 +120,12 @@ final class AppModel: ObservableObject {
         }
     }
     /// 弹幕参数快照；每一项落盘一次，键名与 Android 端保持同一语义（coverage 用千分数）。
+    /// 画质提升开关（默认开）。关 = 不挂视频输出、原生层零开销。
+    @Published var sharpenEnabled: Bool {
+        didSet { UserDefaults.standard.set(sharpenEnabled, forKey: "sharpenEnabled") }
+    }
+    /// 实际生效强度：开关关时为 0。
+    var effectiveSharpenAmount: Double { sharpenEnabled ? sharpenAmount : 0 }
     @Published var danmaku: DanmakuSettings { didSet { danmaku.store(in: .standard) } }
     /// 横屏播放手势偏好；竖屏保持原有上下滑切集与长按后拖动调进度。
     @Published var playerGestures: PlayerGestureSettings { didSet { playerGestures.store(in: .standard) } }
@@ -193,7 +199,13 @@ final class AppModel: ObservableObject {
         speedPopupStyle = defaults.string(forKey: "speedPopupStyle").flatMap(SpeedPopupStyle.init(rawValue:)) ?? .glass
         playerAspectMode = PlayerAspectMode.load(from: defaults)
         playbackQuality = PlaybackQuality.normalize(defaults.string(forKey: "playbackQuality"))
+        #if os(tvOS)
+        // 大屏观看距离远，默认略高于 Mac 的 35。
+        sharpenAmount = min(max(defaults.object(forKey: "sharpenAmount") as? Double ?? 45, 0), 100)
+        #else
         sharpenAmount = min(max(defaults.object(forKey: "sharpenAmount") as? Double ?? 35, 0), 100)
+        #endif
+        sharpenEnabled = defaults.object(forKey: "sharpenEnabled") as? Bool ?? true
         #if DEBUG
         if let override = ProcessInfo.processInfo.environment["HONGSANFANG_DEBUG_SHARPEN"].flatMap(Double.init) {
             sharpenAmount = min(max(override, 0), 100)
