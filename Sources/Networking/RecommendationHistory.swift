@@ -8,7 +8,9 @@ actor RecommendationHistory {
     static let limit = 540
     static let homeCacheLimit = 12
     static let checkpointTTL: TimeInterval = 10 * 60
-    static let homeCacheTTL: TimeInterval = 24 * 60 * 60
+    /// Startup home cards only (fresh feed loads behind them); 24h let the
+    /// episode-count badge lag a day behind, 2h bounds that without extra traffic.
+    static let homeCacheTTL: TimeInterval = 2 * 60 * 60
     private static let maxTokenLength = 4096
     private static let maxFilterRecords = 64
     private static let maxFilterBytes = 16 * 1024

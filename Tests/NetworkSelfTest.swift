@@ -516,7 +516,8 @@ import JavaScriptCore
         precondition(restoredHome.count == 2 && restoredHome[0].firstEpisodeVID == "7700000000000000001")
         let otherHome = await reloadedCache.recentHomeDramas(for: "account:u2")
         precondition(otherHome.isEmpty)
-        clockBox.now = clockBox.now.addingTimeInterval(24 * 60 * 60 + 5)
+        precondition(RecommendationHistory.homeCacheTTL == 2 * 60 * 60)
+        clockBox.now = clockBox.now.addingTimeInterval(2 * 60 * 60 + 5)
         let expiredHistory = RecommendationHistory(directory: cacheRoot, now: { clockBox.now })
         let expiredCP = await expiredHistory.recentCheckpoint(for: "account:u1")
         let expiredHome = await expiredHistory.recentHomeDramas(for: "account:u1")
@@ -1169,5 +1170,21 @@ private func checkCatalogue(resources: URL) async throws {
     precondition(cold.latestEpisodeIndex == 2)
     let advanced = try await api.detail(drama: persisted, minimumEpisodeIndex: 3)
     precondition(advanced.latestEpisodeIndex == 3)
+    // A card announcing more episodes than the cache holds must not refetch a
+    // just-cached entry (announced totals include unaired episodes)...
+    let announced = Drama(id: "132", title: "", coverURL: "", summary: "", episodeCount: 99)
+    let stillCached = try await api.detail(drama: announced)
+    precondition(stillCached.latestEpisodeIndex == 3)
+    precondition(CatalogueFixture.requests == detailAndSearch + [category, category, detail, detail, detail, detail, detail])
+    // ...but once the entry ages past the bypass floor it is refetched, and the
+    // whole entry expires at the 10-minute TTL (was 6h: new episodes stayed hidden).
+    precondition(DramaAPI.detailCacheTTL == 10 * 60)
+    precondition(DramaAPI.detailCacheUsable(age: 30, cachedLatestEpisodeIndex: 3, knownEpisodeCount: 99, minimumEpisodeIndex: 0))
+    precondition(!DramaAPI.detailCacheUsable(age: 61, cachedLatestEpisodeIndex: 3, knownEpisodeCount: 99, minimumEpisodeIndex: 0))
+    precondition(DramaAPI.detailCacheUsable(age: 61, cachedLatestEpisodeIndex: 3, knownEpisodeCount: 3, minimumEpisodeIndex: 0))
+    precondition(DramaAPI.detailCacheUsable(age: 599, cachedLatestEpisodeIndex: 3, knownEpisodeCount: 0, minimumEpisodeIndex: 0))
+    precondition(!DramaAPI.detailCacheUsable(age: 601, cachedLatestEpisodeIndex: 3, knownEpisodeCount: 0, minimumEpisodeIndex: 0))
+    precondition(!DramaAPI.detailCacheUsable(age: 5, cachedLatestEpisodeIndex: 3, knownEpisodeCount: 0, minimumEpisodeIndex: 4))
     print("PASS follow refresh, catalogue status, playable episode indices, partial responses and cancellation")
+    print("PASS detail cache TTL 10min, known-update bypass after 60s, home cache TTL 2h")
 }

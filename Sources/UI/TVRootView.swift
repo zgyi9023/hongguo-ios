@@ -559,6 +559,10 @@ private struct TVHistoryView: View {
             }
         }
         .task { await account.autoSyncHistoryIfDue() }
+        // Entering history also refreshes followed series' episode counts
+        // (throttled inside refreshFollowing), so new episodes show without
+        // waiting for the detail cache to expire.
+        .task { await model.refreshFollowing() }
     }
 
     private var syncButton: some View {
@@ -606,6 +610,7 @@ private struct TVLibraryView: View {
                 }
             }
         }
+        .task { await model.refreshFollowing() }
     }
 
     private var emptyText: String {

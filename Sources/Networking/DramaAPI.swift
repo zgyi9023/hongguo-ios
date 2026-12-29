@@ -22,6 +22,13 @@ var debugDeviceLevelOverride: Int? {
 actor DramaAPI {
     static let shared = DramaAPI(playbackIdentityFile: PlaybackIdentityStore.applicationFile)
     static let detailBatchSize = 20
+    /// Detail cache lifetime. Was 6h, which hid newly aired episodes long after
+    /// other clients (Android fetches details uncached) already showed them.
+    static let detailCacheTTL: TimeInterval = 10 * 60
+    /// When the caller already knows more episodes than the cache holds, refetch
+    /// once the entry is at least this old. The floor stops catalogue cards whose
+    /// announced total includes unaired episodes from refetching on every open.
+    static let detailCacheBypassMinAge: TimeInterval = 60
     static let playbackBudget: TimeInterval = 20
     // A lookup and its child requests share a deadline even while this actor serves other episodes.
     @TaskLocal static var playbackDeadline: TimeInterval?
@@ -32,7 +39,7 @@ actor DramaAPI {
     private let deviceID: String
     private var nextRequestAt = Date.distantPast
     private var detailCache: [String: DramaDetail] = [:]
-    private var detailExpiry: [String: Date] = [:]
+    private var detailCachedAt: [String: Date] = [:]
     private var detailOrder: [String] = []
     private var seenByDiscovery: [String: [String]] = [:]
     private var searchCursors: [String: SearchCursor] = [:]
@@ -257,18 +264,41 @@ actor DramaAPI {
 
     func detail(drama: Drama, minimumEpisodeIndex: Int = 0) async throws -> DramaDetail {
         guard ProtocolJSON.identifier(drama.id) != nil else { throw HGError.message("剧集编号无效") }
-        if let cached = cachedDetail(drama.id), cached.latestEpisodeIndex >= minimumEpisodeIndex { return cached }
+        if let cached = usableCachedDetail(drama, minimumEpisodeIndex: minimumEpisodeIndex) { return cached }
         // The website now lists only preview episodes. Retry empty catalogue data, never explicit refusals.
         for attempt in 0..<3 {
             if attempt > 0 { try await Task.sleep(nanoseconds: 400_000_000) }
             let data = try await catalogue(ids: [drama.id])
             // A concurrent follow refresh may have populated the cache while we were waiting.
-            if let cached = cachedDetail(drama.id), cached.latestEpisodeIndex >= minimumEpisodeIndex { return cached }
+            if let cached = usableCachedDetail(drama, minimumEpisodeIndex: minimumEpisodeIndex) { return cached }
             guard let result = parseDetail(drama, in: data), result.latestEpisodeIndex >= minimumEpisodeIndex else { continue }
+            // A partial catalogue response must not shrink a richer cached episode list.
+            if let cached = cachedDetail(drama.id), cached.latestEpisodeIndex > result.latestEpisodeIndex,
+               cached.latestEpisodeIndex >= minimumEpisodeIndex { return cached }
             cacheDetail(result)
             return result
         }
         throw HGError.message("暂未取得分集列表")
+    }
+
+    /// Pure cache-usability rule, split out for offline tests.
+    /// `knownEpisodeCount` is the caller's episode count (follow/history snapshot or
+    /// catalogue card); when it exceeds the cached latest episode the card already
+    /// knows about an update, so bypass the cache once it is old enough to refetch.
+    nonisolated static func detailCacheUsable(age: TimeInterval, cachedLatestEpisodeIndex: Int,
+                                              knownEpisodeCount: Int, minimumEpisodeIndex: Int) -> Bool {
+        guard age >= 0, age < detailCacheTTL, cachedLatestEpisodeIndex >= minimumEpisodeIndex else { return false }
+        if knownEpisodeCount > cachedLatestEpisodeIndex, age >= detailCacheBypassMinAge { return false }
+        return true
+    }
+
+    private func usableCachedDetail(_ drama: Drama, minimumEpisodeIndex: Int) -> DramaDetail? {
+        guard let cached = detailCache[drama.id], let cachedAt = detailCachedAt[drama.id],
+              Self.detailCacheUsable(age: Date().timeIntervalSince(cachedAt),
+                                     cachedLatestEpisodeIndex: cached.latestEpisodeIndex,
+                                     knownEpisodeCount: drama.episodeCount,
+                                     minimumEpisodeIndex: minimumEpisodeIndex) else { return nil }
+        return cached
     }
 
     /// Pass only followDrama snapshots here. Their counts represent known playable episodes,
@@ -747,15 +777,15 @@ actor DramaAPI {
     }
 
     private func cachedDetail(_ id: String) -> DramaDetail? {
-        guard let expiry = detailExpiry[id], expiry > Date() else { return nil }
+        guard let cachedAt = detailCachedAt[id], Date().timeIntervalSince(cachedAt) < Self.detailCacheTTL else { return nil }
         return detailCache[id]
     }
 
     private func cacheDetail(_ result: DramaDetail) {
         let id = result.drama.id
         detailOrder.removeAll { $0 == id }; detailOrder.append(id)
-        detailCache[id] = result; detailExpiry[id] = Date().addingTimeInterval(6 * 3600)
-        while detailOrder.count > 80 { let oldest = detailOrder.removeFirst(); detailCache.removeValue(forKey: oldest); detailExpiry.removeValue(forKey: oldest) }
+        detailCache[id] = result; detailCachedAt[id] = Date()
+        while detailOrder.count > 80 { let oldest = detailOrder.removeFirst(); detailCache.removeValue(forKey: oldest); detailCachedAt.removeValue(forKey: oldest) }
     }
 
     /// Register only when no proven playback identity is available. Account devices stay separate.
