@@ -116,7 +116,10 @@ final class DanmakuView: UIView {
     private func updateTextStyle() {
         font = .systemFont(ofSize: baseFontSize * DanmakuPrefs.fontScale(settings.font))
         textAttributes = [.font: font, .foregroundColor: UIColor.white.withAlphaComponent(textOpacity)]
-        #if targetEnvironment(macCatalyst) || os(tvOS)
+        #if os(tvOS)
+        // tvOS: pure white, no stroke, no halo (user preference 2026-12-31).
+        let wantsShadow = false
+        #elseif targetEnvironment(macCatalyst)
         // Stroke alone leaves hollow white-on-white glyphs on bright scenes; the soft
         // dark halo keeps the fill readable without a heavy outline.
         let wantsShadow = settings.effect != DanmakuPrefs.effectWhite
@@ -254,12 +257,10 @@ final class DanmakuView: UIView {
         let iconSize = font.pointSize * 1.15
         let iconY = (font.capHeight - iconSize) / 2
         #if os(tvOS)
-        // strokeWidth is a percentage of font size. At TV sizes -5.5/-2.5 render
-        // hollow (fill dropped, black outline only; 0.1.10 simulator A/B), so tvOS
-        // uses a thin -1.2 outline plus the dark halo above for bright scenes.
-        let strokeWidth = -1.2
-        let strokeAlpha = min(1, textOpacity + 0.3)
-        #elseif targetEnvironment(macCatalyst)
+        // tvOS: pure white fill only, no stroke (user preference 2026-12-31).
+        let strokeAttrs: [NSAttributedString.Key: Any]? = nil
+        #else
+        #if targetEnvironment(macCatalyst)
         // Thicker, darker outline: bright desktop scenes washed out the phone-weight stroke.
         let strokeWidth = -5.5
         let strokeAlpha = min(1, textOpacity + 0.3)
@@ -270,6 +271,7 @@ final class DanmakuView: UIView {
         let strokeAttrs: [NSAttributedString.Key: Any]? = settings.effect == DanmakuPrefs.effectStroke
             ? [.strokeWidth: strokeWidth, .strokeColor: UIColor.black.withAlphaComponent(strokeAlpha)]
             : nil
+        #endif
 
         for segment in segments {
             switch segment {
