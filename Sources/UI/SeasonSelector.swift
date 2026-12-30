@@ -57,7 +57,7 @@ struct SeasonSelector: View {
                                 scrollStrip(by: -stripContainerWidth * 0.8)
                             }
                         }
-                        stripScrollView(choices: choices, current: current, proxy: proxy)
+                        stripScrollView(choices: choices, initial: browsing ?? current, proxy: proxy)
                         if stripOverflows {
                             stripArrow("chevron.right",
                                        enabled: stripOffset < stripContentWidth - stripContainerWidth - 4,
@@ -67,7 +67,7 @@ struct SeasonSelector: View {
                         }
                     }
                     .onChange(of: browsingID) { _ in
-                        if let browsing { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(browsing.number) } }
+                        if let browsing { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(browsing.number, anchor: .center) } }
                     }
                 }
                 if let error { Text(error).font(.caption).foregroundStyle(colors.muted) }
@@ -129,7 +129,7 @@ struct SeasonSelector: View {
     }
 
     @ViewBuilder
-    private func stripScrollView(choices: [SeasonChoice], current: SeasonChoice,
+    private func stripScrollView(choices: [SeasonChoice], initial: SeasonChoice,
                                  proxy: ScrollViewProxy) -> some View {
         let strip = ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
@@ -138,7 +138,7 @@ struct SeasonSelector: View {
                 }
             }
         }
-        .onAppear { proxy.scrollTo(current.number, anchor: .center) }
+        .onAppear { proxy.scrollTo(initial.number, anchor: .center) }
         #if os(tvOS)
         strip
         #elseif true

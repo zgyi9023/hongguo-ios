@@ -262,6 +262,18 @@ private struct TVRecommendView: View {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
+        .task {
+            // Headless verification: HONGSANFANG_TV_PLAY_QUERY=<query> searches
+            // and plays the first match (e.g. a multi-season series for the
+            // episode panel's season row).
+            guard let query = ProcessInfo.processInfo.environment["HONGSANFANG_TV_PLAY_QUERY"],
+                  !query.isEmpty else { return }
+            if let page = try? await DramaAPI.shared.search(query: query, offset: 0),
+               let drama = page.dramas.first {
+                NSLog("TVRECOMMEND play-query=%@ title=%@", query, drama.title)
+                model.play(drama)
+            }
+        }
         #endif
         #if DEBUG
         .onChange(of: focus) { value in
@@ -882,6 +894,11 @@ struct TVPlayerView: View {
     /// twice a second and rebuilds the controls, which made the system menu
     /// panel flicker/re-present continuously while selecting.
     @State private var menuPanel: String?
+    @State private var related: [RelatedWork] = []
+    /// Season browsed in the episode panel; nil shows the playing season.
+    /// Browsing a season never interrupts playback — only tapping an
+    /// episode of another season switches (same rule as detail/Mac).
+    @State private var browsingSeason: DramaDetail?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focus: String?
     /// Apple-style panel motion; nil (instant) under Reduce Motion.
@@ -988,6 +1005,26 @@ struct TVPlayerView: View {
             }
             #endif
         }
+        .task(id: session.detail.drama.id) {
+            // Season choices for the episode panel; loaded up front so the
+            // season row is already there when the panel opens. A failure
+            // just leaves the row out (single-season look).
+            guard !session.offlineOnly else { return }
+            await loadRelatedWorks(for: session.detail.drama.id, into: $related)
+            #if DEBUG
+            // Headless verification: HONGSANFANG_TV_BROWSE_SEASON=1 browses
+            // the first other season in the panel without playing it.
+            if ProcessInfo.processInfo.environment["HONGSANFANG_TV_BROWSE_SEASON"] == "1" {
+                let choices = RelatedWorks.seasonChoices(currentID: session.detail.drama.id,
+                                                         title: session.detail.drama.title, works: related)
+                if let other = choices.compactMap(\.work).first(where: { !$0.upcoming }),
+                   let loaded = try? await model.libraryDetail(other.drama), !loaded.episodes.isEmpty {
+                    browsingSeason = loaded
+                    NSLog("TVPlayer browse-season=%@ episodes=%d", loaded.drama.title, loaded.episodes.count)
+                }
+            }
+            #endif
+        }
         .onChange(of: scenePhase) { phase in
             session.setSceneActive(phase == .active)
             if phase == .background { session.suspend() }
@@ -1043,6 +1080,9 @@ struct TVPlayerView: View {
                         Label("快进", systemImage: "goforward.10")
                     }.focused($focus, equals: "ctl-forward")
                     Button {
+                        // Always open on the playing season so focus lands on
+                        // the current episode; browsing starts from there.
+                        browsingSeason = nil
                         withAnimation(panelAnimation) { episodesVisible = true }
                         focusEpisodePanel()
                     } label: {
@@ -1174,38 +1214,68 @@ struct TVPlayerView: View {
     }
 
     private var episodePanel: some View {
-        HStack(spacing: 0) {
+        // Season row on top (multi-season only; SeasonSelector renders
+        // nothing for a single season, so no placeholder space). Tapping a
+        // season only browses its episodes; tapping an episode plays it —
+        // another season hands off to a fresh session, like Mac/iOS.
+        let shown = browsingSeason ?? session.detail
+        let isAnchor = shown.drama.id == session.detail.drama.id
+        return HStack(spacing: 0) {
             Spacer()
             VStack(alignment: .leading, spacing: 24) {
-                Text("选集").font(.title2.bold())
+                HStack(alignment: .firstTextBaseline, spacing: 16) {
+                    Text("选集").font(.title2.bold())
+                    Spacer()
+                    Text(shown.episodeCountLabel())
+                        .font(.headline).foregroundStyle(.white.opacity(0.6))
+                }
+                if !session.offlineOnly {
+                    SeasonSelector(model: model, detail: session.detail, browsingID: shown.drama.id,
+                                   works: related, colors: AppTheme.immersive.colors(dark: true)) { loaded in
+                        browsingSeason = loaded.drama.id == session.detail.drama.id ? nil : loaded
+                    }
+                    .id(session.detail.drama.id)
+                    .focusSection()
+                }
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 20)], spacing: 20) {
-                        ForEach(Array(session.detail.episodes.enumerated()), id: \.element.id) { offset, episode in
-                            let watched = model.progress(for: session.detail.drama.id)?.isWatched(episode.index) ?? false
+                        ForEach(Array(shown.episodes.enumerated()), id: \.element.id) { offset, episode in
+                            let current = isAnchor && offset == session.index
+                            let watched = model.progress(for: shown.drama.id)?.isWatched(episode.index) ?? false
                             Button {
-                                session.go(to: offset)
-                                withAnimation(panelAnimation) { episodesVisible = false }
-                                enterFocusMode()
+                                if isAnchor {
+                                    session.go(to: offset)
+                                    withAnimation(panelAnimation) { episodesVisible = false }
+                                    enterFocusMode()
+                                } else {
+                                    // Save the playing season against its own
+                                    // drama before the new session looks up
+                                    // that season's progress.
+                                    session.stop()
+                                    model.play(shown, index: offset)
+                                }
                             } label: {
                                 VStack(spacing: 4) {
                                     Text("\(episode.index)")
                                         .font(.title3.bold())
-                                    if offset == session.index {
+                                    if current {
                                         Text("播放中").font(.caption2)
                                     } else if watched {
                                         Label("已看", systemImage: "checkmark").font(.caption2)
                                     }
                                 }
                                 .frame(minWidth: 92, minHeight: 72)
-                                .background(offset == session.index ? Color(hex: 0xC94426) : Color.white.opacity(0.12),
+                                .background(current ? Color(hex: 0xC94426) : Color.white.opacity(0.12),
                                             in: RoundedRectangle(cornerRadius: 14))
-                                .opacity(watched && offset != session.index ? 0.55 : 1)
+                                .opacity(watched && !current ? 0.55 : 1)
                             }
                             .buttonStyle(TVFocusButtonStyle(cornerRadius: 14))
                             .focused($focus, equals: "ep-\(offset)")
+                            .accessibilityLabel("第 \(episode.index) 集" + (current ? "，播放中" : watched ? "，已看" : ""))
                         }
                     }
                 }
+                .focusSection()
                 Button("关闭选集") { withAnimation(panelAnimation) { episodesVisible = false }; enterFocusMode() }
                     .buttonStyle(TVFocusButtonStyle(filled: true))
                     .focused($focus, equals: "ep-close")
