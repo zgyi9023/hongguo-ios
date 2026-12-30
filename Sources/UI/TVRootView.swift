@@ -145,11 +145,17 @@ private struct TVLoadingState: View {
 private struct TVRecommendView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: LibraryStore
+    @ObservedObject private var account = AccountService.shared
     @StateObject private var loader = CatalogLoader()
     @StateObject private var preview = FeedPreview(library: .shared)
     @State private var index = 0
     @FocusState private var focus: String?
     @State private var debugDetail: Drama?
+    @State private var pager: GuessPager?
+    @State private var pagerKey: String?
+    /// Preview sound on by default (user request 2026-12-30); the mute toggle
+    /// in the info panel persists across launches and drama switches.
+    @AppStorage("tvRecommendPreviewMuted") private var previewMuted = false
 
     private var current: Drama? {
         loader.dramas.indices.contains(index) ? loader.dramas[index] : nil
@@ -198,8 +204,35 @@ private struct TVRecommendView: View {
             }
         }
         .onPlayPauseCommand { if let drama = current { model.play(drama) } }
-        .task { if loader.dramas.isEmpty { load(reset: true) } }
+        .task {
+            // A slow login restore must not start an anonymous feed that is
+            // immediately replaced (same guard as the phone/Mac home).
+            if loader.dramas.isEmpty {
+                _ = await account.waitForInitialVerificationIfNeeded(timeout: 4)
+                if loader.dramas.isEmpty { load(reset: true) }
+            }
+        }
+        .onChange(of: account.guessHistoryKey) { key in
+            if let pagerKey, pagerKey != key { load(reset: true) }
+        }
         #if DEBUG
+        .task {
+            // Headless verification: HONGSANFANG_TV_STEP=N logs the loaded
+            // recommendation titles, then steps through N dramas (3s apart)
+            // so screenshots can prove feed composition (真人/漫剧 mix).
+            guard let raw = ProcessInfo.processInfo.environment["HONGSANFANG_TV_STEP"],
+                  let steps = Int(raw), steps > 0 else { return }
+            for _ in 0..<30 where loader.dramas.isEmpty {
+                try? await Task.sleep(for: .seconds(1))
+            }
+            NSLog("TVRECOMMEND count=%d titles=%@", loader.dramas.count,
+                  loader.dramas.map(\.title).joined(separator: " | "))
+            for _ in 0..<steps {
+                try? await Task.sleep(for: .seconds(3))
+                step(1)
+                NSLog("TVRECOMMEND index=%d title=%@", index, current?.title ?? "-")
+            }
+        }
         .task {
             // Headless verification: HONGSANFANG_TV_AUTOPLAY=1 opens the first drama.
             guard ProcessInfo.processInfo.environment["HONGSANFANG_TV_AUTOPLAY"] == "1" else { return }
@@ -265,13 +298,26 @@ private struct TVRecommendView: View {
                 }
                 .buttonStyle(TVFocusButtonStyle(filled: true))
             }
-            HStack(spacing: 16) {
-                Button { step(-1) } label: { Label("上一部", systemImage: "chevron.up") }
-                    .buttonStyle(TVFocusButtonStyle(filled: true)).disabled(index == 0)
-                Button { step(1) } label: { Label("下一部", systemImage: "chevron.down") }
-                    .buttonStyle(TVFocusButtonStyle(filled: true))
-                Button { load(reset: true) } label: { Label("换一批", systemImage: "arrow.clockwise") }
-                    .buttonStyle(TVFocusButtonStyle(filled: true))
+            HStack(spacing: 8) {
+                Button { step(-1) } label: { Label("上一部", systemImage: "chevron.up").lineLimit(1).fixedSize() }
+                    .buttonStyle(TVFocusButtonStyle(filled: true, horizontalPadding: 10)).disabled(index == 0)
+                Button { step(1) } label: { Label("下一部", systemImage: "chevron.down").lineLimit(1).fixedSize() }
+                    .buttonStyle(TVFocusButtonStyle(filled: true, horizontalPadding: 10))
+                Button { load(reset: true) } label: { Label("换一批", systemImage: "arrow.clockwise").lineLimit(1).fixedSize() }
+                    .buttonStyle(TVFocusButtonStyle(filled: true, horizontalPadding: 10))
+                // Second row: a fourth button in the first row overflowed the
+                // 40% info panel and clipped this label behind the video.
+                Button {
+                    previewMuted.toggle()
+                    preview.previewMuted = previewMuted
+                    preview.player?.isMuted = previewMuted
+                } label: {
+                    Label(previewMuted ? "取消静音" : "静音",
+                          systemImage: previewMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.headline).lineLimit(1).fixedSize()
+                }
+                .buttonStyle(TVFocusButtonStyle(filled: true, horizontalPadding: 10))
+                .focused($focus, equals: "mute")
             }
             Text("上下键切剧 · 确认播放")
                 .font(.caption).foregroundStyle(.white.opacity(0.45))
@@ -293,17 +339,41 @@ private struct TVRecommendView: View {
         if next >= loader.dramas.count - 3 { load() }
     }
 
+    /// Same mixed recommendation channel as phone/Mac (GuessPager, tab_type 16:
+    /// 真人剧 + 漫剧 interleaved). The previous DramaAPI.home(feed: "recommend")
+    /// mapped to the short_play category browse, which hard-filtered comics out.
     private func load(reset: Bool = false) {
         if reset { index = 0 }
-        loader.load(reset: reset) { offset in
-            try await DramaAPI.shared.home(feed: "recommend", offset: offset)
+        let owner = account.guessOwner
+        let historyKey = account.guessHistoryKey
+        let restart = reset || pager == nil || pagerKey != historyKey
+        if restart {
+            let previous = pager
+            pager = GuessPager(owner: owner, channel: .recommendation, previous: previous,
+                history: .shared, historyKey: historyKey,
+                restoreCheckpoint: previous == nil,
+                pullRefresh: previous != nil, fallbackOldestOnEmpty: true,
+                onImpressions: { impressions in
+                    Task { @MainActor in
+                        guard AccountService.shared.guessOwner == owner else { return }
+                        await AccountService.shared.reportRecommendationImpressions(owner: owner, impressions: impressions)
+                    }
+                },
+                fetch: { cursor in try await AccountService.shared.guessBatch(owner: owner, cursor: cursor) },
+                direct: { cursor in try await AccountService.shared.guessBatch(owner: owner, cursor: cursor, direct: true) })
+            pagerKey = historyKey
         }
+        guard let pager else { return }
+        loader.load(reset: restart) { _ in try await pager.next() }
     }
 
     private func syncPreview() {
         guard model.playback == nil, let drama = current else { return }
-        preview.previewMuted = true
+        preview.previewMuted = previewMuted
         preview.play(drama, resume: model.progress(for: drama.id))
+        if let pager {
+            Task { await pager.visible([drama.id]) }
+        }
     }
 }
 
