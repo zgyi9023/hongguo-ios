@@ -3,7 +3,7 @@
 import AVFoundation
 import CoreImage
 import Metal
-#if os(tvOS)
+#if os(tvOS) && !targetEnvironment(simulator)
 import MetalFX
 #endif
 import QuartzCore
@@ -51,12 +51,13 @@ final class SharpenMetalView: UIView {
     private var emptyFramesWhilePlaying = 0
     private var tickCount = 0
     private var failed = false
-    #if os(tvOS)
+    #if os(tvOS) && !targetEnvironment(simulator)
     private var upscaleFailed = false
     private var upscaleKey = ""
     private var upscaleSourceTex: MTLTexture?
     private var upscaleDestTex: MTLTexture?
-    private var spatialScaler: MTLFXSpatialScaler?
+    // MetalFX reached tvOS only in 27.2; older systems fall back to sharpening.
+    @available(tvOS 27.2, *) private var spatialScaler: MTLFXSpatialScaler?
     #endif
     #if DEBUG
     private var abExported = false
@@ -210,7 +211,7 @@ final class SharpenMetalView: UIView {
 
     private func render(_ buffer: CVPixelBuffer, amount: Float) {
         guard let drawable = metalLayer.nextDrawable() else { return }
-        #if os(tvOS)
+        #if os(tvOS) && !targetEnvironment(simulator)
         if upscaleEnabled, aspectMode == .fit, !upscaleFailed,
            renderUpscaled(buffer, amount: amount, into: drawable) {
             if !hasPresented { hasPresented = true; isHidden = false }
@@ -288,13 +289,13 @@ final class SharpenMetalView: UIView {
     }
 
 
-    #if os(tvOS)
+    #if os(tvOS) && !targetEnvironment(simulator)
     /// MetalFX path: sharpen at source size into an intermediate, spatial-
     /// upscale to the on-screen video rect, blit into the drawable. Returns
     /// false (caller falls back to plain sharpening) when unsupported, when
     /// the rect is not larger than the source, or on any setup failure.
     private func renderUpscaled(_ buffer: CVPixelBuffer, amount: Float, into drawable: CAMetalDrawable) -> Bool {
-        guard let device, let queue else { return false }
+        guard #available(tvOS 27.2, *), let device, let queue else { return false }
         let codedW = CVPixelBufferGetWidth(buffer), codedH = CVPixelBufferGetHeight(buffer)
         let srcW = rotationSteps % 2 == 1 ? codedH : codedW
         let srcH = rotationSteps % 2 == 1 ? codedW : codedH
