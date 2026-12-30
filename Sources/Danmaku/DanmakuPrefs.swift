@@ -139,8 +139,8 @@ struct DanmakuSettings: Equatable, Sendable {
 extension DanmakuSettings {
     static func load(from defaults: UserDefaults) -> Self {
         let permille = defaults.integer(forKey: "danmaku_coverage_permille")
-        #if targetEnvironment(macCatalyst)
-        // Desktop windows sit farther from the eyes; start fully opaque there.
+        #if targetEnvironment(macCatalyst) || os(tvOS)
+        // Desktop/TV screens sit farther from the eyes; start fully opaque there.
         let opacityFallback = 100
         #else
         let opacityFallback = DanmakuPrefs.opacityDefault

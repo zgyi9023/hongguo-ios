@@ -45,7 +45,7 @@ final class DanmakuView: UIView {
     private var textOpacity: CGFloat { CGFloat(settings.opacity) / 100 }
     private var textInset: CGFloat { ceil(font.pointSize / 3) }
     private var badgeGap: CGFloat { font.pointSize / 3 }
-    private var minimumGap: CGFloat { DanmakuPrefs.gap(settings.density) }
+    private var minimumGap: CGFloat { max(DanmakuPrefs.gap(settings.density), font.pointSize * 0.6) }
     private var pitch: CGFloat { font.lineHeight * DanmakuPrefs.linePitch(settings.density) }
     private var tracks = 1
     private var bandHeight: CGFloat = 0
@@ -79,7 +79,12 @@ final class DanmakuView: UIView {
     }
 
     func configure(settings: DanmakuSettings, bandHeight: CGFloat, videoHeight: CGFloat = 0) {
-        #if targetEnvironment(macCatalyst)
+        #if os(tvOS)
+        // tvOS canvas is 1920x1080pt viewed from across the room; the phone's
+        // fixed 18pt base read tiny. ~4.6% of picture height puts the
+        // standard档位 at ~47pt on a full-height picture.
+        let newBase = videoHeight > 0 ? min(max(videoHeight * 0.046, 42), 52) : 48
+        #elseif targetEnvironment(macCatalyst)
         let newBase = videoHeight > 0 ? min(max(videoHeight * 0.031, 19), 27) : baseFontSize
         #else
         let newBase: CGFloat = 18
@@ -111,7 +116,7 @@ final class DanmakuView: UIView {
     private func updateTextStyle() {
         font = .systemFont(ofSize: baseFontSize * DanmakuPrefs.fontScale(settings.font))
         textAttributes = [.font: font, .foregroundColor: UIColor.white.withAlphaComponent(textOpacity)]
-        #if targetEnvironment(macCatalyst)
+        #if targetEnvironment(macCatalyst) || os(tvOS)
         // Stroke alone leaves hollow white-on-white glyphs on bright scenes; the soft
         // dark halo keeps the fill readable without a heavy outline.
         let wantsShadow = settings.effect != DanmakuPrefs.effectWhite
@@ -121,7 +126,12 @@ final class DanmakuView: UIView {
         if wantsShadow {
             let shadow = NSShadow()
             shadow.shadowColor = UIColor.black.withAlphaComponent(min(1, textOpacity + 0.25))
+            #if os(tvOS)
+            // Cap the blur at TV sizes: font/5 (≈9pt) greys the fill out.
+            shadow.shadowBlurRadius = font.pointSize / 8
+            #else
             shadow.shadowBlurRadius = font.pointSize / 5
+            #endif
             shadow.shadowOffset = .zero
             textAttributes[.shadow] = shadow
         }
@@ -243,9 +253,14 @@ final class DanmakuView: UIView {
         let result = NSMutableAttributedString()
         let iconSize = font.pointSize * 1.15
         let iconY = (font.capHeight - iconSize) / 2
-        #if targetEnvironment(macCatalyst)
+        #if os(tvOS)
+        // strokeWidth is a percentage of font size. At TV sizes -5.5/-2.5 render
+        // hollow (fill dropped, black outline only; 0.1.10 simulator A/B), so tvOS
+        // uses a thin -1.2 outline plus the dark halo above for bright scenes.
+        let strokeWidth = -1.2
+        let strokeAlpha = min(1, textOpacity + 0.3)
+        #elseif targetEnvironment(macCatalyst)
         // Thicker, darker outline: bright desktop scenes washed out the phone-weight stroke.
-        // strokeWidth is a percentage of font size: -5.5 ≈ 1.5pt outline at 27pt.
         let strokeWidth = -5.5
         let strokeAlpha = min(1, textOpacity + 0.3)
         #else

@@ -812,6 +812,25 @@ private struct TVMyView: View {
                 Toggle("显示弹幕", isOn: Binding(
                     get: { model.danmaku.enabled },
                     set: { var next = model.danmaku; next.enabled = $0; model.setDanmaku(next) }))
+                // Explicit pickers: the shared settings panel's sliders are
+                // drag-based and inert under the Siri remote.
+                Picker("弹幕字号", selection: Binding(
+                    get: { max(model.danmaku.font, 1) },
+                    set: { var next = model.danmaku; next.font = $0; model.setDanmaku(next) })) {
+                    Text("小").tag(1)
+                    Text("中").tag(2)
+                    Text("大").tag(3)
+                    Text("特大").tag(4)
+                }
+                .disabled(!model.danmaku.enabled)
+                Picker("弹幕透明度", selection: Binding(
+                    get: { model.danmaku.opacity },
+                    set: { var next = model.danmaku; next.opacity = $0; model.setDanmaku(next) })) {
+                    ForEach(DanmakuPrefs.opacitySteps, id: \.self) { step in
+                        Text("\(step)%").tag(step)
+                    }
+                }
+                .disabled(!model.danmaku.enabled)
                 NavigationLink("弹幕设置") {
                     DanmakuSettingsPanel(model: model)
                 }
@@ -1088,12 +1107,8 @@ struct TVPlayerView: View {
                     } label: {
                         Label("选集", systemImage: "square.grid.2x2")
                     }.focused($focus, equals: "ctl-episodes")
-                    Button {
-                        var next = model.danmaku
-                        next.enabled.toggle()
-                        model.setDanmaku(next)
-                    } label: {
-                        Label(model.danmaku.enabled ? "弹幕开" : "弹幕关",
+                    Button { openMenuPanel("danmaku") } label: {
+                        Label(model.danmaku.enabled ? "弹幕·\(danmakuFontLabel)" : "弹幕关",
                               systemImage: "text.bubble")
                     }.focused($focus, equals: "ctl-danmaku")
                     Button { openMenuPanel("speed") } label: {
@@ -1128,6 +1143,10 @@ struct TVPlayerView: View {
     }
 
 
+    private var danmakuFontLabel: String {
+        ["小", "小", "中", "大", "特大"][DanmakuPrefs.font(model.danmaku.font)]
+    }
+
     /// Stable option panel for speed/quality/sharpen. Identity is fixed per
     /// option index, so the 0.5s position republishes re-render in place
     /// without dropping focus or re-presenting anything.
@@ -1144,6 +1163,22 @@ struct TVPlayerView: View {
                      PlaybackQuality.normalize(model.playbackQuality) == quality,
                      { session.setQuality(quality) })
                 }
+            case "danmaku":
+                var list: [(String, Bool, () -> Void)] = [
+                    (model.danmaku.enabled ? "关闭弹幕" : "开启弹幕", false,
+                     { var next = model.danmaku; next.enabled.toggle(); model.setDanmaku(next) })
+                ]
+                for (index, name) in [(1, "小"), (2, "中"), (3, "大"), (4, "特大")] {
+                    list.append(("字号 · \(name)",
+                                 model.danmaku.enabled && max(model.danmaku.font, 1) == index,
+                                 { var next = model.danmaku; next.font = index; next.enabled = true; model.setDanmaku(next) }))
+                }
+                for step in DanmakuPrefs.opacitySteps {
+                    list.append(("透明度 · \(step)%",
+                                 model.danmaku.enabled && model.danmaku.opacity == step,
+                                 { var next = model.danmaku; next.opacity = step; next.enabled = true; model.setDanmaku(next) }))
+                }
+                return list
             case "ducking":
                 return BackgroundDuckingMode.allCases.map { mode in
                     (mode == .ai ? "AI增强（降级强档）" : "背景音 · \(mode.label)",
