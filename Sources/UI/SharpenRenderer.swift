@@ -57,7 +57,8 @@ final class SharpenMetalView: UIView {
     private var upscaleSourceTex: MTLTexture?
     private var upscaleDestTex: MTLTexture?
     // MetalFX reached tvOS only in 27.2; older systems fall back to sharpening.
-    @available(tvOS 27.2, *) private var spatialScaler: MTLFXSpatialScaler?
+    // Boxed as AnyObject: stored properties cannot carry @available.
+    private var spatialScalerBox: AnyObject?
     #endif
     #if DEBUG
     private var abExported = false
@@ -307,7 +308,7 @@ final class SharpenMetalView: UIView {
         // No upscale benefit when the rect is not meaningfully larger.
         guard CGFloat(rectW) > CGFloat(srcW) * 1.02 else { return false }
         let key = "\(srcW)x\(srcH)->\(rectW)x\(rectH)"
-        if key != upscaleKey || spatialScaler == nil {
+        if key != upscaleKey || spatialScalerBox == nil {
             guard MTLFXSpatialScalerDescriptor.supportsDevice(device) else { upscaleFailed = true; return false }
             func tex(_ w: Int, _ h: Int) -> MTLTexture? {
                 let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
@@ -323,9 +324,9 @@ final class SharpenMetalView: UIView {
             desc.colorProcessingMode = .perceptual
             guard let a = tex(srcW, srcH), let b = tex(rectW, rectH),
                   let scaler = desc.makeSpatialScaler(device: device) else { upscaleFailed = true; return false }
-            upscaleSourceTex = a; upscaleDestTex = b; spatialScaler = scaler; upscaleKey = key
+            upscaleSourceTex = a; upscaleDestTex = b; spatialScalerBox = scaler; upscaleKey = key
         }
-        guard let a = upscaleSourceTex, let b = upscaleDestTex, let scaler = spatialScaler,
+        guard let a = upscaleSourceTex, let b = upscaleDestTex, let scaler = spatialScalerBox as? MTLFXSpatialScaler,
               // MetalFX already crisps edges; halve sharpening to avoid ringing.
               let pass1 = render(buffer, amount: amount * 0.5, into: a, targetAspect: videoAspect)
         else { upscaleFailed = true; return false }
