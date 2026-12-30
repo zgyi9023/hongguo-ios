@@ -831,6 +831,15 @@ private struct TVMyView: View {
                     }
                 }
                 .disabled(!model.danmaku.enabled)
+                Picker("弹幕显示区域", selection: Binding(
+                    get: { max(model.danmaku.coverage, 1) },
+                    set: { var next = model.danmaku; next.coverage = $0; model.setDanmaku(next) })) {
+                    Text("顶部 1/4").tag(1)
+                    Text("顶部 1/3").tag(2)
+                    Text("顶部 1/2").tag(3)
+                    Text("全屏").tag(4)
+                }
+                .disabled(!model.danmaku.enabled)
                 NavigationLink("弹幕设置") {
                     DanmakuSettingsPanel(model: model)
                 }
@@ -938,7 +947,7 @@ struct TVPlayerView: View {
                 .ignoresSafeArea()
             if model.danmaku.enabled, session.duration > 0 {
                 GeometryReader { stage in
-                    let band = stage.size.height * 0.42
+                    let band = stage.size.height * CGFloat(DanmakuPrefs.coverageFraction(max(model.danmaku.coverage, 1)))
                     DanmakuOverlay(seriesID: session.detail.drama.id,
                                    episodeID: session.episode.id,
                                    durationSeconds: session.duration,
@@ -946,7 +955,7 @@ struct TVPlayerView: View {
                                    settings: model.danmaku,
                                    bandHeight: band,
                                    videoHeight: stage.size.height)
-                        .frame(height: band + 30)
+                        .frame(height: min(band + 30, stage.size.height))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .allowsHitTesting(false)
                 }
@@ -1179,6 +1188,11 @@ struct TVPlayerView: View {
                     list.append(("透明度 · \(step)%",
                                  model.danmaku.enabled && model.danmaku.opacity == step,
                                  { var next = model.danmaku; next.opacity = step; next.enabled = true; model.setDanmaku(next) }))
+                }
+                for (index, name) in [(1, "顶部 1/4"), (2, "顶部 1/3"), (3, "顶部 1/2"), (4, "全屏")] {
+                    list.append(("区域 · \(name)",
+                                 model.danmaku.enabled && max(model.danmaku.coverage, 1) == index,
+                                 { var next = model.danmaku; next.coverage = index; next.enabled = true; model.setDanmaku(next) }))
                 }
                 return list
             case "ducking":

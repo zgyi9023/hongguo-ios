@@ -145,10 +145,16 @@ extension DanmakuSettings {
         #else
         let opacityFallback = DanmakuPrefs.opacityDefault
         #endif
+        #if os(tvOS)
+        // TV band was hardcoded ~42% (≈1/2档) before the area picker existed.
+        let coverageFallback = 3
+        #else
+        let coverageFallback = DanmakuPrefs.coverageDefault
+        #endif
         let blocked = defaults.stringArray(forKey: "danmaku_blocked_words") ?? []
         return Self(
             enabled: defaults.object(forKey: "danmaku_enabled") as? Bool ?? true,
-            coverage: permille > 0 ? DanmakuPrefs.coverageFromPermille(permille) : DanmakuPrefs.coverageDefault,
+            coverage: permille > 0 ? DanmakuPrefs.coverageFromPermille(permille) : coverageFallback,
             font: defaults.object(forKey: "danmaku_font") as? Int ?? DanmakuPrefs.fontDefault,
             opacity: defaults.object(forKey: "danmaku_opacity") as? Int ?? opacityFallback,
             effect: defaults.object(forKey: "danmaku_effect") as? Int ?? DanmakuPrefs.effectDefault,
