@@ -339,13 +339,14 @@ final class AppModel: ObservableObject {
                                    feedHandoff: handoff, offlineOnly: offlineOnly)
     }
 
-    func play(_ drama: Drama, resume: LibraryEntry? = nil) {
-        loadPlaybackDetail(drama) { [weak self] detail in
-            self?.play(detail, resume: resume, recordsLocalHistory: true)
+    func play(_ drama: Drama, resume: LibraryEntry? = nil, feedPreview: FeedPreview? = nil) {
+        loadPlaybackDetail(drama, resume: resume) { [weak self] detail in
+            self?.play(detail, resume: resume, recordsLocalHistory: true, feedPreview: feedPreview)
         }
     }
 
-    func loadPlaybackDetail(_ drama: Drama, onLoad: @escaping @MainActor (DramaDetail) -> Void) {
+    func loadPlaybackDetail(_ drama: Drama, resume: LibraryEntry? = nil,
+                            onLoad: @escaping @MainActor (DramaDetail) -> Void) {
         openTask?.cancel()
         let owner = AccountService.shared.historyOwner
         if followingEntry(for: drama.id) == nil,
@@ -366,7 +367,20 @@ final class AppModel: ObservableObject {
             catch {
                 guard !Task.isCancelled else { return }
                 self?.openingDramaID = nil
-                self?.openError = friendlyError(error)
+                // Recommendation cards can preview via their first-episode VID
+                // while the catalogue detail reply is empty (observed on tvOS
+                // 0.1.7: preview plays, 立即播放 returns empty). Fall back to a
+                // single-episode detail built from that proven VID instead of
+                // failing playback outright; only when resuming at episode 1.
+                if let self, !drama.firstEpisodeVID.isEmpty,
+                   resume == nil || resume?.episodeID == drama.firstEpisodeVID {
+                    onLoad(DramaDetail(
+                        drama: drama,
+                        episodes: [Episode(id: drama.firstEpisodeVID, index: 1,
+                                           title: "第1集", commentCount: drama.commentCount)]))
+                } else {
+                    self?.openError = friendlyError(error)
+                }
             }
         }
     }

@@ -184,6 +184,32 @@ private struct TVRecommendView: View {
                                 preview.markRendered(for: player)
                             }
                         }
+                        // Preview stage is its own focus target: up/down switch
+                        // dramas ONLY while focus is here. The info-panel buttons
+                        // keep plain focus-engine movement, so one remote press
+                        // can no longer move focus and switch drama together
+                        // (0.1.7 page-level onMoveCommand double-triggered).
+                        Button { playCurrent(drama) } label: {
+                            Color.clear.contentShape(Rectangle()).focusEffectDisabled()
+                                .overlay {
+                                    if focus == "stage" {
+                                        RoundedRectangle(cornerRadius: 24)
+                                            .stroke(Color(hex: 0xF08058), lineWidth: 5)
+                                            .padding(18)
+                                    }
+                                }
+                        }
+                        .buttonStyle(TVInvisibleButtonStyle())
+                        .focused($focus, equals: "stage")
+                        .onMoveCommand { direction in
+                            switch direction {
+                            case .up: step(-1)
+                            case .down: step(1)
+                            case .left: focus = "play"
+                            default: break
+                            }
+                        }
+                        .accessibilityLabel("预览画面，上下键切剧，确认播放")
                     }
                     .frame(width: geometry.size.width * 0.60,
                            height: geometry.size.height)
@@ -196,14 +222,9 @@ private struct TVRecommendView: View {
                                empty: !loader.isLoading) { load(reset: true) }
             }
         }
-        .onMoveCommand { direction in
-            switch direction {
-            case .up: step(-1)
-            case .down: step(1)
-            default: break
-            }
-        }
-        .onPlayPauseCommand { if let drama = current { model.play(drama) } }
+        // No page-level onMoveCommand: it fired alongside focus-engine
+        // movement in the button rows, switching drama on every up/down.
+        .onPlayPauseCommand { if let drama = current { playCurrent(drama) } }
         .task {
             // A slow login restore must not start an anonymous feed that is
             // immediately replaced (same guard as the phone/Mac home).
@@ -237,9 +258,21 @@ private struct TVRecommendView: View {
             // Headless verification: HONGSANFANG_TV_AUTOPLAY=1 opens the first drama.
             guard ProcessInfo.processInfo.environment["HONGSANFANG_TV_AUTOPLAY"] == "1" else { return }
             for _ in 0..<30 {
-                if let drama = current { model.play(drama); return }
+                if let drama = current { playCurrent(drama); return }
                 try? await Task.sleep(for: .seconds(1))
             }
+        }
+        #endif
+        #if DEBUG
+        .onChange(of: focus) { value in
+            NSLog("TVRECOMMEND focus=%@ index=%d", value ?? "nil", index)
+        }
+        .task {
+            // HONGSANFANG_TV_FOCUS=play|stage|mute parks focus for screenshots.
+            guard let target = ProcessInfo.processInfo.environment["HONGSANFANG_TV_FOCUS"] else { return }
+            for _ in 0..<30 where current == nil { try? await Task.sleep(for: .seconds(1)) }
+            try? await Task.sleep(for: .seconds(1))
+            focus = target
         }
         #endif
         .onChange(of: index) { _ in syncPreview() }
@@ -279,7 +312,7 @@ private struct TVRecommendView: View {
             }
             HStack(spacing: 16) {
                 Button {
-                    model.play(drama)
+                    playCurrent(drama)
                 } label: {
                     Label("立即播放", systemImage: "play.fill").font(.headline.bold()).lineLimit(1).fixedSize()
                 }
@@ -289,6 +322,7 @@ private struct TVRecommendView: View {
                     Label("选集", systemImage: "square.grid.2x2").font(.headline).lineLimit(1).fixedSize()
                 }
                 .buttonStyle(TVFocusButtonStyle(filled: true))
+                .focused($focus, equals: "episodes")
                 Button {
                     model.toggleFavorite(drama)
                 } label: {
@@ -297,14 +331,18 @@ private struct TVRecommendView: View {
                         .font(.headline).lineLimit(1).fixedSize()
                 }
                 .buttonStyle(TVFocusButtonStyle(filled: true))
+                .focused($focus, equals: "favorite")
             }
             HStack(spacing: 8) {
                 Button { step(-1) } label: { Label("上一部", systemImage: "chevron.up").lineLimit(1).fixedSize() }
                     .buttonStyle(TVFocusButtonStyle(filled: true, horizontalPadding: 10)).disabled(index == 0)
+                    .focused($focus, equals: "prev")
                 Button { step(1) } label: { Label("下一部", systemImage: "chevron.down").lineLimit(1).fixedSize() }
                     .buttonStyle(TVFocusButtonStyle(filled: true, horizontalPadding: 10))
+                    .focused($focus, equals: "next")
                 Button { load(reset: true) } label: { Label("换一批", systemImage: "arrow.clockwise").lineLimit(1).fixedSize() }
                     .buttonStyle(TVFocusButtonStyle(filled: true, horizontalPadding: 10))
+                    .focused($focus, equals: "refresh")
                 // Second row: a fourth button in the first row overflowed the
                 // 40% info panel and clipped this label behind the video.
                 Button {
@@ -319,7 +357,7 @@ private struct TVRecommendView: View {
                 .buttonStyle(TVFocusButtonStyle(filled: true, horizontalPadding: 10))
                 .focused($focus, equals: "mute")
             }
-            Text("上下键切剧 · 确认播放")
+            Text("方向键选按钮 · 移到画面上下切剧 · 确认播放")
                 .font(.caption).foregroundStyle(.white.opacity(0.45))
             Spacer()
         }
@@ -327,6 +365,19 @@ private struct TVRecommendView: View {
         .padding(.trailing, 40)
         .frame(maxHeight: .infinity)
         .background(Color(hex: 0x101114))
+    }
+
+    /// 立即播放: reuse the preview's already-loaded detail and hand its
+    /// buffered player to the full session when available, instead of a
+    /// fresh catalogue fetch that can come back empty for recommendation
+    /// cards whose preview is already playing via first-episode VID.
+    private func playCurrent(_ drama: Drama) {
+        let resume = model.progress(for: drama.id)
+        if let detail = preview.detail, detail.drama.id == drama.id, !detail.episodes.isEmpty {
+            model.play(detail, resume: resume, recordsLocalHistory: true, feedPreview: preview)
+        } else {
+            model.play(drama, resume: resume, feedPreview: preview)
+        }
     }
 
     private func step(_ delta: Int) {
