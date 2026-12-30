@@ -27,6 +27,7 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
     private weak var session: PlayerSession?
     #if targetEnvironment(macCatalyst) || os(tvOS)
     private var sharpenAmount: Double = 0
+    private var upscaleEnabled = false
     private var sharpenAspectMode: PlayerAspectMode = .fit
     private var sharpenVideoSize: CGSize = .zero
     private var sharpenView: SharpenMetalView?
@@ -112,8 +113,9 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
     /// Mac/tvOS sharpening overlay state, driven from PlayerSurfaceView. Amount 0 (or
     /// PiP / background-audio detach) removes the video output entirely, so the
     /// native AVPlayerLayer path carries zero extra cost.
-    func setSharpen(amount: Double, aspectMode: PlayerAspectMode, videoSize: CGSize) {
+    func setSharpen(amount: Double, aspectMode: PlayerAspectMode, videoSize: CGSize, upscale: Bool = false) {
         sharpenAmount = amount
+        upscaleEnabled = upscale
         sharpenAspectMode = aspectMode
         sharpenVideoSize = videoSize
         updateSharpen()
@@ -170,6 +172,7 @@ final class PlayerSurface: NSObject, ObservableObject, AVPictureInPictureControl
         overlay.player = player
         overlay.output = sharpenOutput
         overlay.amount = sharpenAmount
+        overlay.upscaleEnabled = upscaleEnabled
         overlay.aspectMode = sharpenAspectMode
         overlay.videoSize = sharpenVideoSize
         overlay.start()
@@ -376,10 +379,11 @@ struct PlayerSurfaceView: UIViewRepresentable {
     let surface: PlayerSurface
     let aspectMode: PlayerAspectMode
     var sharpenAmount: Double = 0
+    var upscaleEnabled = false
     var videoSize: CGSize = .zero
     func makeUIView(context: Context) -> PlayerLayerHost {
         #if targetEnvironment(macCatalyst) || os(tvOS)
-        surface.setSharpen(amount: sharpenAmount, aspectMode: aspectMode, videoSize: videoSize)
+        surface.setSharpen(amount: sharpenAmount, aspectMode: aspectMode, videoSize: videoSize, upscale: upscaleEnabled)
         #endif
         return surface.view
     }
@@ -387,7 +391,7 @@ struct PlayerSurfaceView: UIViewRepresentable {
         let gravity = aspectMode.videoGravity
         if uiView.playerLayer.videoGravity != gravity { uiView.playerLayer.videoGravity = gravity }
         #if targetEnvironment(macCatalyst) || os(tvOS)
-        surface.setSharpen(amount: sharpenAmount, aspectMode: aspectMode, videoSize: videoSize)
+        surface.setSharpen(amount: sharpenAmount, aspectMode: aspectMode, videoSize: videoSize, upscale: upscaleEnabled)
         #endif
     }
 }

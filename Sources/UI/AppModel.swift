@@ -126,6 +126,11 @@ final class AppModel: ObservableObject {
     }
     /// 实际生效强度：开关关时为 0。
     var effectiveSharpenAmount: Double { sharpenEnabled ? sharpenAmount : 0 }
+    /// tvOS MetalFX 超分增强（默认开）：源 1080×1920 竖屏在 4K 电视上显示约
+    /// 1215×2160，超分补到显示尺寸；不支持的设备自动回退纯锐化。
+    @Published var upscaleEnabled: Bool {
+        didSet { UserDefaults.standard.set(upscaleEnabled, forKey: "upscaleEnabled") }
+    }
     /// 背景音压低档位（自动/关/弱/强/AI增强），默认自动。生效档位同步给
     /// 音频 tap 的共享状态，播放中切换即时生效；关档零开销。
     @Published var backgroundDuckingMode: BackgroundDuckingMode {
@@ -221,6 +226,7 @@ final class AppModel: ObservableObject {
         sharpenAmount = min(max(defaults.object(forKey: "sharpenAmount") as? Double ?? 35, 0), 100)
         #endif
         sharpenEnabled = defaults.object(forKey: "sharpenEnabled") as? Bool ?? true
+        upscaleEnabled = defaults.object(forKey: "upscaleEnabled") as? Bool ?? true
         let duckingMode = defaults.string(forKey: "backgroundDuckingMode")
             .flatMap(BackgroundDuckingMode.init(rawValue:)) ?? .auto
         backgroundDuckingMode = duckingMode

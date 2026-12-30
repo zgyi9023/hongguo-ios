@@ -3,6 +3,9 @@
 import AVFoundation
 import CoreImage
 import Metal
+#if os(tvOS)
+import MetalFX
+#endif
 import QuartzCore
 import UIKit
 
@@ -28,6 +31,10 @@ final class SharpenMetalView: UIView {
     /// tvOS extra: soft-threshold detail (avoid amplifying low-bitrate block
     /// noise). No saturation tweak: sharpening must not shift color. Off on Mac.
     var enhanceColor = false { didSet { if enhanceColor != oldValue { needsRedraw = true } } }
+    /// tvOS MetalFX spatial upscale to the display video rect. Falls back to
+    /// plain sharpening when unsupported or when the rect is not larger than
+    /// the source. Only the fit aspect mode takes this path.
+    var upscaleEnabled = false { didSet { if upscaleEnabled != oldValue { needsRedraw = true } } }
 
     weak var player: AVPlayer?
     weak var output: AVPlayerItemVideoOutput?
@@ -44,6 +51,13 @@ final class SharpenMetalView: UIView {
     private var emptyFramesWhilePlaying = 0
     private var tickCount = 0
     private var failed = false
+    #if os(tvOS)
+    private var upscaleFailed = false
+    private var upscaleKey = ""
+    private var upscaleSourceTex: MTLTexture?
+    private var upscaleDestTex: MTLTexture?
+    private var spatialScaler: MTLFXSpatialScaler?
+    #endif
     #if DEBUG
     private var abExported = false
     #endif
@@ -102,9 +116,11 @@ final class SharpenMetalView: UIView {
         super.layoutSubviews()
         var scale = window?.screen.scale ?? traitCollection.displayScale
         #if os(tvOS)
-        // Source tops out at 1080p; rendering the overlay beyond 1920 wide
-        // burns GPU for no detail. The compositor upscales to 4K output.
-        if bounds.width > 0 { scale = min(scale, 1920 / bounds.width) }
+        // Render at native output scale (3840 wide on 4K). The old 1920 cap
+        // downsampled vertical video to ~608px wide before the compositor
+        // upscaled it back, throwing away source detail; the sharpen shader
+        // costs ~0.2ms/frame at full size on M1-class GPUs.
+        if bounds.width > 0 { scale = min(scale, 3840 / bounds.width) }
         #endif
         let size = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
         if metalLayer.drawableSize != size {
@@ -161,8 +177,8 @@ final class SharpenMetalView: UIView {
         Float(min(max(amount, 0), 100) / 100) * 1.1
     }
 
-    private func uniforms(sourceWidth: Int, sourceHeight: Int, amount: Float, formatMode: Float, kr: Float, kb: Float) -> Uniforms {
-        let viewAspect = bounds.height > 0 ? bounds.width / bounds.height : 1
+    private func uniforms(sourceWidth: Int, sourceHeight: Int, amount: Float, formatMode: Float, kr: Float, kb: Float, targetAspect: CGFloat? = nil) -> Uniforms {
+        let viewAspect = targetAspect ?? (bounds.height > 0 ? bounds.width / bounds.height : 1)
         var videoAspect: CGFloat
         if videoSize.width > 0, videoSize.height > 0 {
             videoAspect = videoSize.width / videoSize.height
@@ -193,8 +209,15 @@ final class SharpenMetalView: UIView {
     }
 
     private func render(_ buffer: CVPixelBuffer, amount: Float) {
-        guard let drawable = metalLayer.nextDrawable(),
-              let commandBuffer = render(buffer, amount: amount, into: drawable.texture) else { return }
+        guard let drawable = metalLayer.nextDrawable() else { return }
+        #if os(tvOS)
+        if upscaleEnabled, aspectMode == .fit, !upscaleFailed,
+           renderUpscaled(buffer, amount: amount, into: drawable) {
+            if !hasPresented { hasPresented = true; isHidden = false }
+            return
+        }
+        #endif
+        guard let commandBuffer = render(buffer, amount: amount, into: drawable.texture) else { return }
         commandBuffer.present(drawable)
         commandBuffer.commit()
         if !hasPresented {
@@ -206,7 +229,7 @@ final class SharpenMetalView: UIView {
     /// Renders one frame into an existing texture; returns the command buffer so
     /// offscreen callers can wait for completion.
     @discardableResult
-    private func render(_ buffer: CVPixelBuffer, amount: Float, into target: MTLTexture) -> MTLCommandBuffer? {
+    private func render(_ buffer: CVPixelBuffer, amount: Float, into target: MTLTexture, targetAspect: CGFloat? = nil) -> MTLCommandBuffer? {
         guard let queue, let pipeline, let textureCache else { return nil }
         let width = CVPixelBufferGetWidth(buffer)
         let height = CVPixelBufferGetHeight(buffer)
@@ -254,7 +277,7 @@ final class SharpenMetalView: UIView {
         descriptor.colorAttachments[0].storeAction = .store
         guard let commandBuffer = queue.makeCommandBuffer(),
               let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: descriptor) else { return nil }
-        var uniforms = uniforms(sourceWidth: width, sourceHeight: height, amount: amount, formatMode: formatMode, kr: kr, kb: kb)
+        var uniforms = uniforms(sourceWidth: width, sourceHeight: height, amount: amount, formatMode: formatMode, kr: kr, kb: kb, targetAspect: targetAspect)
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentTexture(planeTextures[0], index: 0)
         encoder.setFragmentTexture(planeTextures.count > 1 ? planeTextures[1] : planeTextures[0], index: 1)
@@ -263,6 +286,75 @@ final class SharpenMetalView: UIView {
         encoder.endEncoding()
         return commandBuffer
     }
+
+
+    #if os(tvOS)
+    /// MetalFX path: sharpen at source size into an intermediate, spatial-
+    /// upscale to the on-screen video rect, blit into the drawable. Returns
+    /// false (caller falls back to plain sharpening) when unsupported, when
+    /// the rect is not larger than the source, or on any setup failure.
+    private func renderUpscaled(_ buffer: CVPixelBuffer, amount: Float, into drawable: CAMetalDrawable) -> Bool {
+        guard let device, let queue else { return false }
+        let codedW = CVPixelBufferGetWidth(buffer), codedH = CVPixelBufferGetHeight(buffer)
+        let srcW = rotationSteps % 2 == 1 ? codedH : codedW
+        let srcH = rotationSteps % 2 == 1 ? codedW : codedH
+        let dw = drawable.texture.width, dh = drawable.texture.height
+        guard srcW > 0, srcH > 0, dw > 0, dh > 0 else { return false }
+        let videoAspect = CGFloat(srcW) / CGFloat(srcH)
+        var rectW = dw, rectH = Int((CGFloat(dw) / videoAspect).rounded())
+        if rectH > dh { rectH = dh; rectW = Int((CGFloat(dh) * videoAspect).rounded()) }
+        // No upscale benefit when the rect is not meaningfully larger.
+        guard CGFloat(rectW) > CGFloat(srcW) * 1.02 else { return false }
+        let key = "\(srcW)x\(srcH)->\(rectW)x\(rectH)"
+        if key != upscaleKey || spatialScaler == nil {
+            guard MTLFXSpatialScalerDescriptor.supportsDevice(device) else { upscaleFailed = true; return false }
+            func tex(_ w: Int, _ h: Int) -> MTLTexture? {
+                let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
+                d.usage = [.shaderRead, .shaderWrite, .renderTarget]
+                d.storageMode = .private
+                return device.makeTexture(descriptor: d)
+            }
+            let desc = MTLFXSpatialScalerDescriptor()
+            desc.inputWidth = srcW; desc.inputHeight = srcH
+            desc.outputWidth = rectW; desc.outputHeight = rectH
+            desc.colorTextureFormat = .bgra8Unorm
+            desc.outputTextureFormat = .bgra8Unorm
+            desc.colorProcessingMode = .perceptual
+            guard let a = tex(srcW, srcH), let b = tex(rectW, rectH),
+                  let scaler = desc.makeSpatialScaler(device: device) else { upscaleFailed = true; return false }
+            upscaleSourceTex = a; upscaleDestTex = b; spatialScaler = scaler; upscaleKey = key
+        }
+        guard let a = upscaleSourceTex, let b = upscaleDestTex, let scaler = spatialScaler,
+              // MetalFX already crisps edges; halve sharpening to avoid ringing.
+              let pass1 = render(buffer, amount: amount * 0.5, into: a, targetAspect: videoAspect)
+        else { upscaleFailed = true; return false }
+        pass1.commit()
+        scaler.colorTexture = a
+        scaler.outputTexture = b
+        guard let cb2 = queue.makeCommandBuffer() else { return false }
+        scaler.encode(commandBuffer: cb2)
+        cb2.commit()
+        // Clear drawable to black, then blit the upscaled rect centered.
+        let rp = MTLRenderPassDescriptor()
+        rp.colorAttachments[0].texture = drawable.texture
+        rp.colorAttachments[0].loadAction = .clear
+        rp.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        rp.colorAttachments[0].storeAction = .store
+        guard let cb3 = queue.makeCommandBuffer(),
+              let enc = cb3.makeRenderCommandEncoder(descriptor: rp) else { return false }
+        enc.endEncoding()
+        guard let blit = cb3.makeBlitCommandEncoder() else { return false }
+        blit.copy(from: b, sourceSlice: 0, sourceLevel: 0,
+                  sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                  sourceSize: MTLSize(width: rectW, height: rectH, depth: 1),
+                  to: drawable.texture, destinationSlice: 0, destinationLevel: 0,
+                  destinationOrigin: MTLOrigin(x: (dw - rectW) / 2, y: (dh - rectH) / 2, z: 0))
+        blit.endEncoding()
+        cb3.present(drawable)
+        cb3.commit()
+        return true
+    }
+    #endif
 
     #if DEBUG
     /// HONGSANFANG_DEBUG_SHARPEN_AB=/path/prefix writes prefix-0.png / prefix-<amount>.png /

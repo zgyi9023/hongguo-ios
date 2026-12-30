@@ -844,7 +844,9 @@ private struct TVMyView: View {
                     Text("很强").tag(85.0)
                 }
                 .disabled(!model.sharpenEnabled)
-                Text("源流最高 1080p、码率较低，画质提升用锐化改善清晰观感，变不出原始细节。关闭后走原生画面、零额外开销。")
+                Toggle("超分增强（MetalFX）", isOn: $model.upscaleEnabled)
+                    .disabled(!model.sharpenEnabled)
+                Text("源流最高 1080p、码率较低，画质提升用锐化改善清晰观感，变不出原始细节。超分增强把画面算法补到电视显示尺寸（4K 上竖屏约 1215×2160），不支持的设备自动回退纯锐化。关闭画质提升后走原生画面、零额外开销。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("声音") {
@@ -932,7 +934,7 @@ struct TVPlayerView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             PlayerSurfaceView(surface: surface, aspectMode: .fit,
-                              sharpenAmount: model.effectiveSharpenAmount, videoSize: session.videoSize)
+                              sharpenAmount: model.effectiveSharpenAmount, upscaleEnabled: model.sharpenEnabled && model.upscaleEnabled, videoSize: session.videoSize)
                 .ignoresSafeArea()
             if model.danmaku.enabled, session.duration > 0 {
                 GeometryReader { stage in
@@ -1188,7 +1190,9 @@ struct TVPlayerView: View {
             default:
                 var list: [(String, Bool, () -> Void)] = [
                     (model.sharpenEnabled ? "关闭画质提升" : "开启画质提升", false,
-                     { model.sharpenEnabled.toggle() })
+                     { model.sharpenEnabled.toggle() }),
+                    (model.upscaleEnabled ? "关闭超分增强" : "开启超分增强", model.upscaleEnabled,
+                     { model.upscaleEnabled.toggle(); if model.upscaleEnabled { model.sharpenEnabled = true } })
                 ]
                 for (value, name) in [(25.0, "弱"), (45.0, "适中"), (65.0, "强"), (85.0, "很强")] {
                     list.append(("强度 · \(name)",
